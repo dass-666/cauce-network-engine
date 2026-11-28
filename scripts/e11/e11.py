@@ -147,7 +147,7 @@ def demo(abrir: bool = True) -> int:
     E.decir(f"  Expedientes ficticios para cargar en Forms: {lab / 'forms' / 'sample_data' / 'personas_ficticias.csv'}")
     E.decir("  En Forms escriba como formulario la dirección del portal propio de arriba. No use portales externos.")
     E.decir("  Para terminar: DETENER_E11.cmd")
-    if abrir and not os.environ.get("CAUCE_LAB_SIN_PAUSA"):
+    if abrir:
         import webbrowser
         for u in urls.values():
             webbrowser.open(u)
