@@ -54,7 +54,10 @@ def otras_paradas() -> list[str]:
     o = C.en_uso(e10_lab_real())
     if o:
         err.append(f"E10 está en uso ({e10_lab_real()}: {o.get('quien')}, PID {o.get('pid')}): espera a que termine")
-    ocupados = [p + 200 for p in C.PUERTOS_RC2 if C.puerto_ocupado(p + 200)]
+    # Si E10 no está instalada en este equipo, sus puertos no pueden ser de E10: en la MSI el 9080 es de
+    # NahimicService (audio de MSI) y bloqueaba la instalación de E11 por un falso positivo.
+    ocupados = ([p + 200 for p in C.PUERTOS_RC2 if C.puerto_ocupado(p + 200)]
+                if e10_lab_real().exists() else [])
     if ocupados:
         err.append(f"puertos de E10 en uso {ocupados}: detenla antes (DETENER_E10.cmd)")
     return err
