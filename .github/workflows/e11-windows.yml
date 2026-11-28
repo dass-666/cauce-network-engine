@@ -64,6 +64,7 @@ jobs:
         shell: pwsh
         run: |
           $e = "$env:USERPROFILE\Cauce-AI-Center\cauce-lab-e11\ne-src\scripts\e11"
+          $env:CAUCE_LAB_HEADLESS = "1"
           cmd /c "$e\DEMO_E11.cmd" --no-abrir
           if ($LASTEXITCODE -ne 0) { exit 1 }
           foreach ($u in "http://127.0.0.1:8400/", "http://127.0.0.1:9165/", "http://127.0.0.1:9170/tramite") {
@@ -71,7 +72,13 @@ jobs:
             Write-Output "$u -> $($r.StatusCode)"
             if ($r.StatusCode -ne 200) { exit 1 }
           }
+          # Recorrido con clics reales en la ventana de Forms (Chromium del laboratorio, sin ventana visible en la CI)
+          $lab = "$env:USERPROFILE\cauce-lab-e11"
+          $env:PLAYWRIGHT_BROWSERS_PATH = "$lab\datos\ms-playwright"
+          & "$lab\forms\.venv\Scripts\python.exe" "$e\recorrido_demo_e11.py" --lab $lab --salida "$lab\informes\recorrido_demo"
+          $rec = $LASTEXITCODE
           cmd /c "$e\DETENER_E11.cmd"
+          if ($rec -ne 0) { Write-Output "el recorrido de la demostración falló"; exit 1 }
           Start-Sleep 3
           foreach ($p in 8400, 9165, 9180, 9170) {
             if (Get-NetTCPConnection -State Listen -LocalPort $p -ErrorAction SilentlyContinue) { Write-Output "puerto $p sigue abierto"; exit 1 }
