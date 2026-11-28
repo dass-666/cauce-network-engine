@@ -313,6 +313,105 @@ def fisica_monitor() -> int:
     return rc
 
 
+DEMO_PUBLICA = "https://www.selenium.dev/selenium/web/web-form.html"   # página de prácticas del proyecto Selenium
+
+
+def _lista_analisis() -> Path:
+    """Dominios autorizados SOLO para el análisis de solo lectura. Es un archivo distinto de la lista del puesto Forms
+    (que el laboratorio deja siempre vacía): autorizar aquí un dominio NO permite rellenar ni enviar en él."""
+    f = E.e10_lab() / "datos" / "analisis" / "dominios_autorizados.json"
+    if not f.exists():
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"_comentario": "Solo para ANALIZAR (lectura). Añade un dominio únicamente si su dueño lo "
+                                 "permite expresamente. 127.0.0.1 y localhost siempre valen.",
+                                 "allowed_hosts": ["selenium.dev"]}, ensure_ascii=False, indent=1), "utf-8")
+    return f
+
+
+def _dominios() -> list[str]:
+    try:
+        return [str(h).lower() for h in json.loads(_lista_analisis().read_text("utf-8")).get("allowed_hosts", [])]
+    except (OSError, ValueError):
+        return []
+
+
+def _permitido(host: str) -> bool:
+    return host in ("127.0.0.1", "localhost") or any(host == h or host.endswith("." + h) for h in _dominios())
+
+
+def autorizar_dominio() -> int:
+    E.decir("Dominios autorizados para ANALIZAR (solo lectura): " + (", ".join(_dominios()) or "ninguno"))
+    E.decir("Añade uno SOLO si el dueño del sitio permite expresamente estas pruebas. No habilita rellenar ni enviar.")
+    d = input("Dominio a autorizar (p. ej. ejemplo.org), o Enter para no cambiar nada: ").strip().lower()
+    if not d:
+        return 0
+    import re
+    if not re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+", d):
+        E.decir("No es un dominio válido (sin http://, sin rutas, sin comodines). No se cambió nada.")
+        return 2
+    if input(f"Escribe AUTORIZO para confirmar que tienes permiso expreso sobre «{d}»: ").strip() != "AUTORIZO":
+        E.decir("No se cambió nada.")
+        return 2
+    f = _lista_analisis()
+    datos = json.loads(f.read_text("utf-8"))
+    if d not in datos.setdefault("allowed_hosts", []):
+        datos["allowed_hosts"].append(d)
+        f.write_text(json.dumps(datos, ensure_ascii=False, indent=1), "utf-8")
+    E.decir(f"«{d}» autorizado para análisis de solo lectura. Lista: {', '.join(datos['allowed_hosts'])}")
+    return 0
+
+
+def analizar(url: str | None = None, abrir: bool = True) -> int:
+    """Análisis de SOLO LECTURA de una página autorizada con el analizador de Forms (sondeo pasivo: sin clics, sin
+    teclas, sin envíos, sin iniciar sesión, sin CAPTCHA). No necesita los motores en marcha."""
+    from urllib.parse import urlsplit
+    lab = E.e10_lab()
+    bin_ = "Scripts" if E.WINDOWS else "bin"
+    py_f = lab / "forms" / ".venv" / bin_ / ("python.exe" if E.WINDOWS else "python")
+    if not py_f.exists():
+        E.decir("ERROR: el laboratorio E12 no está instalado: INSTALAR_E12.cmd")
+        return 2
+    propio = f"http://127.0.0.1:{PUERTO_PORTAL}/tramite"
+    if url is None:
+        E.decir("ANÁLISIS DE SOLO LECTURA: Forms abre la página una vez y describe sus campos. No escribe, no pulsa y no envía.")
+        E.decir(f"  1 = portal propio ({propio}; necesita Cauce abierto)")
+        E.decir(f"  2 = sitio público de demostración ({DEMO_PUBLICA})")
+        E.decir("  o escribe la dirección completa de una página de un dominio ya autorizado: " + (", ".join(_dominios()) or "ninguno"))
+        url = input("Página a analizar: ").strip()
+    url = {"1": propio, "2": DEMO_PUBLICA}.get(url, url)
+    partes = urlsplit(url)
+    host = (partes.hostname or "").lower()
+    if partes.scheme not in ("http", "https") or not host:
+        E.decir("ERROR: escribe una dirección completa que empiece por http:// o https://")
+        return 2
+    if not _permitido(host):
+        E.decir(f"BLOQUEADO: «{host}» no está en la lista de dominios autorizados para análisis. No se abrió nada.")
+        E.decir("Si su dueño lo permite expresamente, autorízalo primero desde el menú (opción B).")
+        return 3
+    sal = lab / "informes" / ("analisis-" + time.strftime("%Y%m%d-%H%M%S"))
+    env = dict(os.environ)
+    env.update({"CAUCE_ALLOWED_HOSTS_FILE": str(_lista_analisis()), "CAUCE_HEADLESS": "1", "PYTHONIOENCODING": "utf-8",
+                "PLAYWRIGHT_BROWSERS_PATH": str(lab / "datos" / "ms-playwright"),
+                "CAUCE_AUDIT_PATH": str(lab / "datos" / "analisis" / "audit.jsonl")})
+    r = subprocess.run([str(py_f), "-m", "cauce_form_connector", "analizar-formulario", "--url", url, "--authorized",
+                        "--sondeo", "pasivo", "--salida", str(sal)], cwd=str(lab / "forms"), env=env,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240)
+    for linea in (r.stdout or "").splitlines():
+        if not linea.strip().startswith(("informe_json", "perfil", "diagnostico")):
+            E.decir("  " + linea)
+    if r.returncode != 0 or not (sal / "informe.json").exists():
+        E.decir("El análisis no terminó: " + ((r.stderr or r.stdout or "").strip().splitlines() or ["sin detalle"])[-1])
+        return 1
+    inf = json.loads((sal / "informe.json").read_text("utf-8"))
+    E.decir(f"  Solo lectura: {inf.get('solo_lectura')} · envío realizado: {inf.get('envio_realizado')} · "
+            f"exige persona (CAPTCHA o similar): {bool(inf.get('bloqueo_humano'))}")
+    if abrir and (sal / "vista_previa.html").exists():
+        import webbrowser
+        webbrowser.open((sal / "vista_previa.html").as_uri())
+        E.decir("  Se abrió la vista previa en el navegador. El informe completo es informe.md en esa carpeta.")
+    return 0
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] == "demo":
@@ -323,6 +422,11 @@ def main(argv=None) -> int:
         return resumen()
     if argv and argv[0] == "fisica-monitor":
         return fisica_monitor()
+    if argv and argv[0] == "analizar":
+        resto = [x for x in argv[1:] if not x.startswith("--")]
+        return analizar(resto[0] if resto else None, "--no-abrir" not in argv)
+    if argv and argv[0] == "autorizar-dominio":
+        return autorizar_dominio()
     if argv and argv[0] == "detener":
         E.decir(detener_portal())
     return E.main(argv)

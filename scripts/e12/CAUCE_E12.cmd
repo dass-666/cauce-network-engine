@@ -12,6 +12,9 @@ echo   2. DETENER todo
 echo   3. Que hay pendiente (revisiones y envios recibidos)
 echo   4. Copiar la contrasena de Monitor al portapapeles
 echo.
+echo   A. Analizar una pagina autorizada (solo lectura, no envia nada)
+echo   B. Autorizar un dominio para analisis (solo con permiso expreso)
+echo.
 echo   Pruebas en persona (Samsung por USB + Wi-Fi):
 echo   5. Monitor ante un corte fisico real (unos 5 min)
 echo   6. Repetir F6/F7 (corte fisico, unos 5 min)
@@ -22,7 +25,7 @@ echo   8. Validacion rapida (unos 5 min)
 echo   9. Respaldar datos (con todo detenido)
 echo   0. Salir
 echo.
-choice /c 1234567890 /n /m "Elige una opcion: "
+choice /c 1234567890AB /n /m "Elige una opcion: "
 set "O=%ERRORLEVEL%"
 if "%O%"=="10" exit /b 0
 set "CAUCE_E12_MENU=1"
@@ -35,6 +38,8 @@ if "%O%"=="6" call REPETIR_F6_E12.cmd
 if "%O%"=="7" call COMPROBAR_E12.cmd
 if "%O%"=="8" call VALIDAR_E12.cmd rapido
 if "%O%"=="9" call RESPALDAR_E12.cmd
+if "%O%"=="11" call ANALIZAR_E12.cmd
+if "%O%"=="12" call AUTORIZAR_DOMINIO_E12.cmd
 set "CAUCE_E12_MENU="
 echo.
 pause
