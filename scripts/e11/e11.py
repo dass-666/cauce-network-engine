@@ -133,10 +133,6 @@ def demo(abrir: bool = True) -> int:
     else:
         E.decir(f"ERROR: el portal propio no respondió en {PUERTO_PORTAL}")
         return 1
-    try:
-        est = json.loads((lab / "estado.json").read_text("utf-8"))
-    except (OSError, ValueError):
-        est = {}
     urls = {"Monitor (pantalla Red)": f"http://127.0.0.1:{8100 + E.DESPLAZAMIENTO}/#red",
             "Forms (puesto)": f"http://127.0.0.1:{8865 + E.DESPLAZAMIENTO}/",
             "Portal propio (trámite ficticio)": f"http://127.0.0.1:{PUERTO_PORTAL}/tramite"}
@@ -144,7 +140,7 @@ def demo(abrir: bool = True) -> int:
     for k, u in urls.items():
         E.decir(f"  {k}: {u}")
     E.decir(f"  Usuario de Monitor: admin · contraseña: la de «monitor_admin» en {lab / 'estado.json'}")
-    E.decir(f"  Expedientes ficticios para cargar en Forms: {lab / 'forms' / 'sample_data' / 'personas_ficticias.csv'}")
+    E.decir(f"  Expedientes ficticios para cargar en Forms: {AQUI / 'expedientes_ficticios_demo.csv'}")
     E.decir("  En Forms escriba como formulario la dirección del portal propio de arriba. No use portales externos.")
     E.decir("  Para terminar: DETENER_E11.cmd")
     if abrir:

@@ -648,6 +648,15 @@ class Lab:
     def iniciar_forms(self) -> bool:
         env_f = entorno_limpio({"CAUCE_AUDIT_PATH": str(self.datos("forms", "audit.jsonl")),
                                 "CAUCE_PROFILES_DIR": str(self.datos("forms", "profiles", "x").parent)})
+        # E11: el puesto usa el Chromium que instaló el laboratorio (datos/ms-playwright); sin esto, la ventana de Forms
+        # de la demostración buscaba el navegador en la carpeta global del usuario y no podía rellenar.
+        if self.navegadores.exists():
+            env_f["PLAYWRIGHT_BROWSERS_PATH"] = str(self.navegadores)
+        # Solo pruebas automáticas (nube o CI sin pantalla): navegador fijo y sin ventana.
+        if os.environ.get("CAUCE_LAB_BROWSER_PATH"):
+            env_f["CAUCE_BROWSER_PATH"] = os.environ["CAUCE_LAB_BROWSER_PATH"]
+        if os.environ.get("CAUCE_LAB_HEADLESS") == "1":
+            env_f["CAUCE_HEADLESS"] = "1"
         if self.forms_nativo():
             # E10: Forms NATIVO latiendo a Network Engine con su PROPIA credencial «session» (nunca admin ni review),
             # registro de operaciones y puesto dentro de la carpeta del laboratorio.
