@@ -159,6 +159,20 @@ def _wait(cond: Callable[[], bool], timeout: float, step: float) -> Optional[flo
     return None
 
 
+def _caida(engine, conn_id: str, Health) -> Optional[str]:
+    """Pérdida del enlace vista por el motor: su salud pasa a DOWN o el adaptador desaparece del inventario.
+
+    Al quitar el cable USB del teléfono, Windows borra el adaptador: el motor lo marca DOWN y lo retira del
+    inventario en menos de un segundo (en la MSI, 0,3 s); desde ahí ``state_of`` devuelve UNKNOWN y un sondeo cada
+    0,5 s que solo buscara DOWN se perdía la caída (incidencia F6 de la primera prueba física, 28-11-2026).
+    No se relaja el criterio: UNKNOWN por sí solo NO cuenta; tiene que constar DOWN o la retirada del adaptador."""
+    if engine.health.state_of(conn_id) == Health.DOWN:
+        return "caída"
+    if engine.connection(conn_id) is None:
+        return "adaptador retirado"
+    return None
+
+
 def _http_json(url: str, timeout: float = 5.0) -> Any:
     with urllib.request.urlopen(url, timeout=timeout) as r:       # ruta normal del sistema, hacia TU servidor
         return json.loads(r.read().decode("utf-8"))
@@ -295,7 +309,7 @@ def run(lab_url: str, out_dir: str, simulate: bool = False, ask: Callable[[str],
             net.set_state(primary, "down")
         else:
             ask(f"\n>>> DESCONECTA AHORA «{pname}» (quita el cable o apaga ese enlace en el router/teléfono) y pulsa Enter… ")
-        det = _wait(lambda: engine.health.state_of(primary) == Health.DOWN, 5 if fast else 120, poll)
+        det = _wait(lambda: _caida(engine, primary, Health) is not None, 5 if fast else 120, poll)
         sw = _wait(lambda: task.lease.connection_id != primary, 5 if fast else 120, poll)
         rep.add("F6", "Pérdida real detectada y tarea conmutada", OK if det is not None and sw is not None else FAIL,
                 f"caída detectada en {det} s, conmutación en {sw} s" if det is not None else "no se detectó la caída",
@@ -353,7 +367,7 @@ def run(lab_url: str, out_dir: str, simulate: bool = False, ask: Callable[[str],
 
 
 def run_sin_servidor(objetivo: str, out_dir: str, simulate: bool = False, ask: Callable[[str], Any] = input,
-                     config_path: Optional[str] = None, engines: dict = ENGINES) -> dict:
+                     config_path: Optional[str] = None, engines: dict = ENGINES, desenchufar: bool = False) -> dict:
     """Variante SIN servidor propio: solo sondeos de conexión TCP (abrir y cerrar, sin enviar datos) a
     ``objetivo`` (host:puerto) por cada enlace. Sirve para F1, F2 (por puerta de enlace), F3, F6, F7 y F10–F12.
     F4, F5, F8 y F9 necesitan un servidor que cuente escrituras y sesiones: quedan omitidos.
@@ -423,19 +437,35 @@ def run_sin_servidor(objetivo: str, out_dir: str, simulate: bool = False, ask: C
         primary = min(conns, key=lambda c: (c.route_metric if c.route_metric is not None else 1 << 30, c.name))
         others = [c for c in conns if c.id != primary.id]
         t_cut = time.time()
-        if simulate:
+        sim_link = net.links.get(primary.id) if simulate else None
+        if simulate and desenchufar:
+            net.unplug(primary.id)                   # como quitar el cable del teléfono: el adaptador desaparece
+        elif simulate:
             net.set_state(primary.id, "down")
         else:
-            ask(f"\n>>> DESCONECTA AHORA «{primary.name}» (p. ej. desconecta el Wi‑Fi desde la barra de tareas) y pulsa Enter… ")
-        det = _wait(lambda: engine.health.state_of(primary.id) == Health.DOWN, 5 if fast else 120, poll)
+            como_cortar = ("quita el cable USB del teléfono" if primary.kind == Kind.TETHER else
+                           "apaga el Wi‑Fi desde la barra de tareas" if primary.kind == Kind.WIFI else
+                           "desconecta ese enlace")
+            ask(f"\n>>> El enlace principal (el que Windows usa por defecto) es «{primary.name}». DESCONÉCTALO AHORA "
+                f"({como_cortar}); deja conectado {', '.join('«%s»' % c.name for c in others)} y pulsa Enter… ")
+        como: list = [None]
+
+        def _visto() -> bool:
+            como[0] = _caida(engine, primary.id, Health)
+            return como[0] is not None
+        det = _wait(_visto, 5 if fast else 120, poll)
         otros_ok = [c.name for c in others if engine.health.state_of(c.id) in (Health.HEALTHY, Health.DEGRADED)]
         rep.add("F6", "Pérdida real detectada (sin tarea que conmutar)", OK if det is not None and otros_ok else FAIL,
-                (f"caída de «{primary.name}» detectada en {det} s; sigue sano: {', '.join(otros_ok) or 'ninguno'}"
-                 if det is not None else "no se detectó la caída"),
-                {"detect_s": det, "still_healthy": otros_ok})
+                (f"{como[0]} de «{primary.name}» detectada en {det} s; sigue sano: {', '.join(otros_ok) or 'ninguno'}"
+                 if det is not None else f"no se detectó la caída de «{primary.name}»"),
+                {"detect_s": det, "como": como[0] if det is not None else None, "enlace": primary.name,
+                 "still_healthy": otros_ok})
         if fast:
             time.sleep(0.3)
-            net.set_state(primary.id, "up")
+            if desenchufar:
+                net.plug(sim_link)
+            else:
+                net.set_state(primary.id, "up")
         else:
             time.sleep(20)
             ask(f"\n>>> RECONECTA «{primary.name}» y pulsa Enter… ")

@@ -298,7 +298,8 @@ class Integral:
             self.intervenciones.append("Ejecutar el perfil completo en persona para desconectar y reconectar el Wi‑Fi.")
             return {"estado": PENDIENTE, "evidencia": FISICA, "detalle": "hace falta una persona para desconectar el enlace"}
         if self.preguntar(f"Prueba de corte REAL. Solo se abrirán conexiones TCP a {self.objetivo}. Cuando se pida, "
-                          "desconecta el enlace principal (Wi‑Fi desde la barra de tareas) y vuelve a conectarlo.") == "omitir":
+                          "desconecta el enlace que te nombre la ventana (el principal de Windows: con el teléfono conectado suele ser "
+                          "el del teléfono, no el Wi‑Fi) y vuelve a conectarlo.") == "omitir":
             return {"estado": PENDIENTE, "evidencia": FISICA, "detalle": "la persona omitió la prueba"}
         # Network Engine del laboratorio pasa a modo real (solo observa ese destino) para que Monitor vea el corte real
         self.lab.detener("network_engine")
@@ -307,13 +308,17 @@ class Integral:
         self.lab.iniciar_ne()
         tok = self.lab.monitor_token()
         vistos: list[dict] = []
+        # Solo cuentan los eventos de Monitor POSTERIORES al inicio del corte real: antes se mezclaban los de los pasos
+        # simulados anteriores (04, 08a) y el informe decía «Monitor mostró pérdida» sin que viera el corte físico.
+        desde = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         parar = threading.Event()
 
         def vigilar():
             while not parar.is_set():
                 r = self.lab.red(tok) if tok else {}
                 for e in r.get("eventos") or []:
-                    if e.get("tipo") in ("perdida", "recuperada") and e not in vistos:
+                    if (e.get("tipo") in ("perdida", "recuperada") and str(e.get("ts") or "") >= desde
+                            and not any(v.get("ts") == e.get("ts") and v.get("evento") == e.get("evento") for v in vistos)):
                         vistos.append({**e, "visto": time.time()})
                 parar.wait(2)
         th = threading.Thread(target=vigilar, daemon=True)
@@ -333,7 +338,7 @@ class Integral:
         res = self._matriz_fieldcheck(out, FISICA)
         tipos = sorted({e.get("tipo") for e in vistos})
         return {"estado": PASA if r.returncode == 0 else FALLA, "evidencia": FISICA,
-                "detalle": f"fallos del guion: {res.get('failed') or 'ninguno'}; Monitor mostró: {tipos or 'nada'}",
+                "detalle": f"fallos del guion: {res.get('failed') or 'ninguno'}; Monitor mostró durante el corte: {tipos or 'nada'}",
                 "monitor_eventos": vistos[-6:], "informe": str(out / "fieldcheck.md")}
 
     def _matriz_fieldcheck(self, out: Path, ev: str) -> dict:
