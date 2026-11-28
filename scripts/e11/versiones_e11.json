@@ -13,10 +13,10 @@
   },
   "forms": {
     "repo": "dass-666/CAUCE-UNIVERSAL-CONEXION",
-    "commit": "b9488d4fea08ca0c0abf674107614bbf8b6bc9bd",
+    "commit": "4b1bf7e6f5c150bbdafdd821f113ba14f6906345",
     "rama": "claude/project-thread-m2hmgq",
     "version": "0.2.0rc2",
-    "_nota": "Forms definitivo (PR #8, borrador, padre e9f6672): A8 (revisadas sin determinar no cuentan como confirmadas) e identidad entre modalidades (ambigua -> revisión humana). Contrato con Monitor y NE sin cambios; la API solo añade campos."
+    "_nota": "Forms definitivo (PR #8, borrador): b9488d4 (A8 e identidad entre modalidades) + 4b1bf7e (el tecleo comprueba el foco antes de cada tecla; si se pierde reescribe una vez y si no, avisa). Contrato con Monitor y NE sin cambios."
   },
   "puertos": {
     "monitor": 8100,
