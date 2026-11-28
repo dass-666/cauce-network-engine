@@ -126,7 +126,8 @@ def demo(abrir: bool = True) -> int:
     log = open(lab / "informes" / "portal_demo.log", "ab")
     flags = 0x00000200 if E.WINDOWS else 0          # CREATE_NEW_PROCESS_GROUP: Ctrl+C de esta ventana no lo mata
     p = subprocess.Popen([str(py_f), str(RAIZ / "scripts" / "e10" / "portal_e10.py"), "--forms", str(lab / "forms"),
-                          "--port", str(PUERTO_PORTAL)], cwd=str(lab / "forms"), stdout=log, stderr=log,
+                          "--port", str(PUERTO_PORTAL),
+                          "--registro", str(lab / "informes" / "portal_recepciones.jsonl")], cwd=str(lab / "forms"), stdout=log, stderr=log,
                          creationflags=flags, start_new_session=not E.WINDOWS)
     _pid_portal().write_text(str(p.pid))
     for _ in range(40):

@@ -15,6 +15,7 @@ import argparse
 import json
 import sys
 import threading
+import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode
 
@@ -25,6 +26,8 @@ def main() -> None:
     ap.add_argument("--port", type=int, required=True)
     ap.add_argument("--capacidad", type=int, default=100000)
     ap.add_argument("--por-minuto", type=int, default=1000)
+    ap.add_argument("--registro", default=None,
+                    help="archivo JSONL donde se anota cada POST recibido (datos FICTICIOS): sobrevive al reinicio")
     a = ap.parse_args()
     sys.path.insert(0, str(Path(a.forms).resolve()))
     from lab_portal import servidor as S
@@ -51,6 +54,14 @@ def main() -> None:
                 for t in nuevos:
                     registro.append({"folio": p.recibidos[t]["folio"],
                                      "campos": {k: v for k, v in form.items() if k != "cauce_token_formulario"}})
+                if a.registro:      # incidencia EXP-11001: sin esto, lo recibido se perdía al detener el portal
+                    linea = {"t": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                             "resultado": "recibido" if nuevos else "no_recibido",
+                             "folios": [p.recibidos[t]["folio"] for t in nuevos],
+                             "con_token": bool(form.get("cauce_token_formulario")),
+                             "campos": {k: v for k, v in form.items() if k != "cauce_token_formulario"}}
+                    with open(a.registro, "a", encoding="utf-8") as fh:
+                        fh.write(json.dumps(linea, ensure_ascii=False) + "\n")
 
     def do_GET(self) -> None:
         if self.path.split("?")[0] == "/_lab/e10/recibidos" and self._local():
