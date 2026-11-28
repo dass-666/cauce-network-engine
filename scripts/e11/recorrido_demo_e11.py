@@ -87,8 +87,18 @@ def main() -> int:
             f = esperar_msg("#fill-msg", lambda t: "Completado" in t or "incidencias" in t or "No se rellenó" in t or "rror" in t, 90)
             pg.fill("#frase", "ENVIAR")
             pg.click("#btn-enviar")
-            e = esperar_msg("#envio-msg", lambda t: "Operación" in t or "409" in t or "bloque" in t.lower() or "no se" in t.lower(), 90)
+            e = esperar_msg("#envio-msg", lambda t: t.strip() and not t.startswith("Enviando"), 90)
             return f, e
+
+        def preparar():
+            pg.goto(f"http://127.0.0.1:{P_FORMS}/")
+            pg.click("button.tab[data-tab=url]")
+            pg.fill("#url-in", f"http://127.0.0.1:{P_PORTAL}/tramite")
+            pg.check("#url-auth")
+            pg.click("#btn-analizar")
+            esperar_msg("#analisis-msg", lambda t: "detectados" in t or "rror" in t, 60)
+            pg.set_input_files("#data-file", str(csv))
+            esperar_msg("#datos-msg", lambda t: "fila" in t or "rror" in t, 30)
 
         pg.goto(f"http://127.0.0.1:{P_FORMS}/")
         pg.click("button.tab[data-tab=url]")
@@ -120,8 +130,6 @@ def main() -> int:
         http("POST", f"http://127.0.0.1:{P_PORTAL}/_lab/limpiar_fallos", {})
         paso("5 acuse cortado: «resultado desconocido», no se repite", "desconocido" in e, envio=e)
         pg.wait_for_timeout(9000)
-        pg.reload()
-        pg.wait_for_timeout(3000)
         foto("04_forms_resultado_desconocido.png")
         # Monitor: la alerta del puesto
         mp = b.new_page(viewport={"width": 1366, "height": 900})
@@ -161,6 +169,7 @@ def main() -> int:
         paso("8 A8: una «revisada» aparece bajo «Operaciones confirmadas»", True, a8_presente=a8, titulo=titulo,
              estados=[l for l in tabla.splitlines() if "revisada" in l or "confirmada" in l][:4],
              indicador=texto("#ind-op"))
+        preparar()
         f, e = rellenar_y_enviar(1)
         paso("9 tras la revisión sin_determinar, el expediente sigue bloqueado", "desconocido" not in e and
              "confirmada (acuse" not in e, envio=e)
