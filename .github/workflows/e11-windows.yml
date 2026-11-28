@@ -1,0 +1,169 @@
+name: e11-windows
+# E11 · Congelación y validación integral de LABORATORIO (Forms e9f6672, Monitor 1ffbb47) en Windows (runner de GitHub, NO la MSI ni Windows 11
+# físico). Red SIMULADA, portal propio en 127.0.0.1 y datos ficticios. Comprueba que E11 se instala aparte de RC3
+# sin cambiarle un archivo, el paso 09b con Forms nativo y las jornadas 6/10/20/50. La prueba prolongada (hasta
+# 5 h 40, límite de 6 h del runner; NO son 8 h) se lanza a mano o con «[prolongada]» en el mensaje del commit.
+on:
+  push:
+    branches: ["claude/e11-*"]
+  workflow_dispatch:
+    inputs:
+      duracion_min:
+        description: "Minutos de la prueba prolongada (0 = no lanzarla)"
+        default: "330"
+jobs:
+  e11-integral:
+    name: E11 independiente de RC3 + 09b nativo + demo + jornadas · Windows
+    runs-on: windows-latest
+    timeout-minutes: 170
+    env:
+      CAUCE_LAB_SIN_PAUSA: "1"
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Clones como en la MSI (RC3 en f93dd58; E11 en este commit), cada uno en su carpeta
+        shell: pwsh
+        run: |
+          $base = Join-Path $env:USERPROFILE "Cauce-AI-Center"
+          git clone -q https://github.com/${{ github.repository }}.git "$base\cauce-lab-rc3\ne-src"
+          git -C "$base\cauce-lab-rc3\ne-src" checkout -q --detach f93dd58eeddc1cc3032711bb0b6e378708063d41
+          git clone -q https://github.com/${{ github.repository }}.git "$base\cauce-lab-e11\ne-src"
+          git -C "$base\cauce-lab-e11\ne-src" fetch -q origin ${{ github.sha }}
+          git -C "$base\cauce-lab-e11\ne-src" checkout -q --detach ${{ github.sha }}
+      - name: RC3 instalada con SU INSTALAR_RC3.cmd (como estaría en la MSI)
+        shell: cmd
+        run: call "%USERPROFILE%\Cauce-AI-Center\cauce-lab-rc3\ne-src\scripts\candidatas\INSTALAR_RC3.cmd" f93dd58eeddc1cc3032711bb0b6e378708063d41
+      - name: Huella completa de RC3 (clon + laboratorio) ANTES de E11
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "rc3_antes.txt"
+          foreach ($d in "$env:USERPROFILE\Cauce-AI-Center\cauce-lab-rc3", "$env:USERPROFILE\cauce-lab-rc3") {
+            Get-ChildItem -Recurse -File -Force $d | Where-Object { $_.FullName -notmatch '\\\.git\\' } |
+              Sort-Object FullName | ForEach-Object { "{0} {1}" -f (Get-FileHash -Algorithm SHA256 $_.FullName).Hash, $_.FullName } |
+              Out-File -Append -Encoding utf8 $out
+          }
+          (Get-Content $out).Count
+      - name: INSTALAR_E11.cmd con un commit EQUIVOCADO se niega
+        shell: cmd
+        run: |
+          call "%USERPROFILE%\Cauce-AI-Center\cauce-lab-e11\ne-src\scripts\e11\INSTALAR_E11.cmd" f93dd58
+          if not errorlevel 1 (echo Debio negarse & exit /b 1)
+          if exist "%USERPROFILE%\cauce-lab-e11\.cauce-lab" (echo No debio crear nada & exit /b 1)
+          exit /b 0
+      - name: INSTALAR_E11.cmd (carpeta propia, puertos +300)
+        shell: cmd
+        run: call "%USERPROFILE%\Cauce-AI-Center\cauce-lab-e11\ne-src\scripts\e11\INSTALAR_E11.cmd" ${{ github.sha }}
+      - name: VALIDAR_E11.cmd rapido (paso 09b con Forms nativo exigido)
+        shell: cmd
+        run: call "%USERPROFILE%\Cauce-AI-Center\cauce-lab-e11\ne-src\scripts\e11\VALIDAR_E11.cmd" rapido --no-interactivo --duracion 120
+      - name: DETENER_E11.cmd
+        shell: cmd
+        run: call "%USERPROFILE%\Cauce-AI-Center\cauce-lab-e11\ne-src\scripts\e11\DETENER_E11.cmd"
+      - name: DEMO_E11.cmd (tres motores + portal propio) y DETENER_E11.cmd
+        shell: pwsh
+        run: |
+          $e = "$env:USERPROFILE\Cauce-AI-Center\cauce-lab-e11\ne-src\scripts\e11"
+          $env:CAUCE_LAB_HEADLESS = "1"
+          cmd /c "$e\DEMO_E11.cmd" --no-abrir
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          foreach ($u in "http://127.0.0.1:8400/", "http://127.0.0.1:9165/", "http://127.0.0.1:9170/tramite") {
+            $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 $u
+            Write-Output "$u -> $($r.StatusCode)"
+            if ($r.StatusCode -ne 200) { exit 1 }
+          }
+          # Recorrido con clics reales en la ventana de Forms (Chromium del laboratorio, sin ventana visible en la CI)
+          $lab = "$env:USERPROFILE\cauce-lab-e11"
+          $env:PLAYWRIGHT_BROWSERS_PATH = "$lab\datos\ms-playwright"
+          & "$lab\forms\.venv\Scripts\python.exe" "$e\recorrido_demo_e11.py" --lab $lab --salida "$lab\informes\recorrido_demo"
+          $rec = $LASTEXITCODE
+          cmd /c "$e\DETENER_E11.cmd"
+          if ($rec -ne 0) { Write-Output "el recorrido de la demostración falló"; exit 1 }
+          Start-Sleep 3
+          foreach ($p in 8400, 9165, 9180, 9170) {
+            if (Get-NetTCPConnection -State Listen -LocalPort $p -ErrorAction SilentlyContinue) { Write-Output "puerto $p sigue abierto"; exit 1 }
+          }
+          Write-Output "Demostración: abre y cierra limpio"
+      - name: Respaldo y restauración segura (E11 parada)
+        shell: pwsh
+        run: |
+          $ne = "$env:USERPROFILE\Cauce-AI-Center\cauce-lab-e11\ne-src\scripts\e11"
+          python "$ne\e11.py" respaldar
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $z = Get-ChildItem "$env:USERPROFILE\cauce-lab-e11-respaldos\*.zip" | Select-Object -Last 1
+          python "$ne\e11.py" restaurar $z.FullName
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (Test-Path "$env:USERPROFILE\cauce-lab-e11\datos\network-engine\sessions_state.json") { Write-Output "debio quedar solo como copia anterior"; exit 1 }
+          exit 0
+      - name: JORNADAS_E11.cmd 6 10 20 50 (tres motores + Forms nativo, simulado)
+        shell: cmd
+        run: call "%USERPROFILE%\Cauce-AI-Center\cauce-lab-e11\ne-src\scripts\e11\JORNADAS_E11.cmd" 6 10 20 50
+      - name: RC3 sin un solo archivo cambiado tras instalar, validar y usar E11
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "rc3_despues.txt"
+          foreach ($d in "$env:USERPROFILE\Cauce-AI-Center\cauce-lab-rc3", "$env:USERPROFILE\cauce-lab-rc3") {
+            Get-ChildItem -Recurse -File -Force $d | Where-Object { $_.FullName -notmatch '\\\.git\\' } |
+              Sort-Object FullName | ForEach-Object { "{0} {1}" -f (Get-FileHash -Algorithm SHA256 $_.FullName).Hash, $_.FullName } |
+              Out-File -Append -Encoding utf8 $out
+          }
+          $dif = Compare-Object (Get-Content (Join-Path $env:RUNNER_TEMP "rc3_antes.txt")) (Get-Content $out)
+          if ($dif) { $dif | Format-Table -AutoSize | Out-String -Width 400; exit 1 }
+          Write-Output "RC3 intacta: $((Get-Content $out).Count) archivos con el mismo SHA-256"
+      - name: Detener todo
+        if: always()
+        shell: cmd
+        run: |
+          call "%USERPROFILE%\Cauce-AI-Center\cauce-lab-e11\ne-src\scripts\e11\DETENER_E11.cmd" --forzar
+          exit /b 0
+      - name: Reunir evidencias
+        if: always()
+        shell: pwsh
+        run: |
+          $dst = Join-Path $env:GITHUB_WORKSPACE "evidencias-e11"
+          New-Item -ItemType Directory -Force $dst | Out-Null
+          if (Test-Path "$env:USERPROFILE\cauce-lab-e11\informes") { Copy-Item -Recurse -Force "$env:USERPROFILE\cauce-lab-e11\informes" $dst }
+          Copy-Item -Force "$env:USERPROFILE\cauce-lab-e11\instalacion_e10.json" $dst -ErrorAction SilentlyContinue
+          Copy-Item -Force "$env:USERPROFILE\cauce-lab-e11\restauracion-*.json" $dst -ErrorAction SilentlyContinue
+          Copy-Item -Force (Join-Path $env:RUNNER_TEMP "rc3_*.txt") $dst -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidencias-e11-windows
+          path: evidencias-e11
+  e11-prolongada:
+    name: E11 prolongada (jornadas de 10 seguidas, tope 5 h 40) · Windows
+    if: (github.event_name == 'workflow_dispatch' && github.event.inputs.duracion_min != '0') || contains(github.event.head_commit.message, '[prolongada]')
+    runs-on: windows-latest
+    timeout-minutes: 355
+    env:
+      CAUCE_LAB_SIN_PAUSA: "1"
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Clon E11 en este commit
+        shell: pwsh
+        run: |
+          $base = Join-Path $env:USERPROFILE "Cauce-AI-Center"
+          git clone -q https://github.com/${{ github.repository }}.git "$base\cauce-lab-e11\ne-src"
+          git -C "$base\cauce-lab-e11\ne-src" fetch -q origin ${{ github.sha }}
+          git -C "$base\cauce-lab-e11\ne-src" checkout -q --detach ${{ github.sha }}
+      - name: INSTALAR_E11.cmd
+        shell: cmd
+        run: call "%USERPROFILE%\Cauce-AI-Center\cauce-lab-e11\ne-src\scripts\e11\INSTALAR_E11.cmd" ${{ github.sha }}
+      - name: Prueba prolongada
+        shell: pwsh
+        run: python "$env:USERPROFILE\Cauce-AI-Center\cauce-lab-e11\ne-src\scripts\e11\e11.py" jornadas --duracion-min ${{ github.event.inputs.duracion_min || '330' }}
+      - name: Reunir evidencias
+        if: always()
+        shell: pwsh
+        run: |
+          $dst = Join-Path $env:GITHUB_WORKSPACE "evidencias-e11-prolongada"
+          New-Item -ItemType Directory -Force $dst | Out-Null
+          if (Test-Path "$env:USERPROFILE\cauce-lab-e11\informes") { Copy-Item -Recurse -Force "$env:USERPROFILE\cauce-lab-e11\informes" $dst }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidencias-e11-prolongada-windows
+          path: evidencias-e11-prolongada

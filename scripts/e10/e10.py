@@ -37,8 +37,9 @@ LAB_PKG = RAIZ / "scripts" / "laboratorio_integrado"
 sys.path.insert(0, str(RAIZ / "scripts" / "candidatas"))
 import candidatas as C  # noqa: E402  (solo funciones de lectura: huellas, puertos, procesos)
 
-VERSIONES = AQUI / "versiones_e10.json"
-DESPLAZAMIENTO = 200
+# E11 reutiliza este mismo guion con OTRA combinación, carpeta y puertos (scripts/e11/e11.py fija estas variables).
+VERSIONES = Path(os.environ.get("CAUCE_E10_VERSIONES") or AQUI / "versiones_e10.json")
+DESPLAZAMIENTO = int(os.environ.get("CAUCE_E10_DESPLAZAMIENTO") or 200)
 PUERTOS = tuple(p + DESPLAZAMIENTO for p in C.PUERTOS_RC2)
 WINDOWS = os.name == "nt"
 
