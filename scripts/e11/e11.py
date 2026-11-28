@@ -3,7 +3,7 @@
 Es el mismo guion de E10 (scripts/e10/e10.py) con OTRA combinación, OTRA carpeta y OTROS puertos, para que E11 no
 toque RC2, RC3 ni E10:
 
-- Combinación: scripts/e11/versiones_e11.json (Monitor 1ffbb47, Forms e9f6672 = entrega final de Ronaldo).
+- Combinación: scripts/e11/versiones_e11.json (Monitor 1ffbb47, Forms b9488d4 = Forms definitivo con A8 e identidad).
 - Carpeta: %USERPROFILE%\\cauce-lab-e11 (CAUCE_E11_LAB para otra); respaldos en %USERPROFILE%\\cauce-lab-e11-respaldos.
 - Clon recomendado de Network Engine: %USERPROFILE%\\Cauce-AI-Center\\cauce-lab-e11\\ne-src, en el commit del informe.
 - Puertos +300: Monitor 8400, Forms 9165, Network Engine 9180, portal propio 9170 (RC2 +0, RC3 +100, E10 +200).

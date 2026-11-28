@@ -1,5 +1,5 @@
 {
-  "_nota": "Combinación E11 (congelación y validación integral, LABORATORIO, sin fusionar, sin prueba física): Network Engine = la carpeta desde la que se ejecuta (rama claude/e11-validacion-final, producto cauce/ idéntico a 4f223a7 de la rama claude/e10-forms-nativo, PR #16); Monitor y Forms en estos commits exactos. No sustituye a RC2, RC3 ni E10 (cada una tiene su carpeta y sus puertos).",
+  "_nota": "Combinación E11 (congelación y validación integral, LABORATORIO, sin fusionar, sin prueba física): Network Engine = la carpeta desde la que se ejecuta (rama claude/e11-validacion-final, producto cauce/ idéntico a 4f223a7 de la rama claude/e10-forms-nativo, PR #16); Monitor y Forms en estos commits exactos (Forms b9488d4 desde el cierre funcional). No sustituye a RC2, RC3 ni E10 (cada una tiene su carpeta y sus puertos).",
   "network_engine": {
     "version": "0.2.0.dev0",
     "rama": "claude/e11-validacion-final"
@@ -13,10 +13,10 @@
   },
   "forms": {
     "repo": "dass-666/CAUCE-UNIVERSAL-CONEXION",
-    "commit": "e9f6672960b4369568221d74b74848357df9d4ad",
-    "rama": "claude/candidata-consolidada",
+    "commit": "b9488d4fea08ca0c0abf674107614bbf8b6bc9bd",
+    "rama": "claude/project-thread-m2hmgq",
     "version": "0.2.0rc2",
-    "_nota": "Entrega final de Ronaldo (PR #7, borrador). Manifiesto definitivo en f2be8dd (solo documentación): «Código fijado en e9f6672». CI 46126119331: Linux 343 y Windows 343 superadas."
+    "_nota": "Forms definitivo (PR #8, borrador, padre e9f6672): A8 (revisadas sin determinar no cuentan como confirmadas) e identidad entre modalidades (ambigua -> revisión humana). Contrato con Monitor y NE sin cambios; la API solo añade campos."
   },
   "puertos": {
     "monitor": 8100,
