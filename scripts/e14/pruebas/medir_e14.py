@@ -66,9 +66,16 @@ def procesos() -> dict[str, list[tuple[psutil.Process, str]]]:
             out["monitor"].append((p, "python"))
         elif not AISLADO and "cauce_form_connector.web.app" in c and "cauce-lab-e14" in cl:
             forms_raiz.append(p)
+    # En Windows el Python de un entorno virtual es un lanzador que arranca el intérprete real: los dos llevan la misma
+    # línea de órdenes y uno es hijo del otro. Cada proceso se cuenta UNA vez (E13 lo contaba dos: su cifra de memoria
+    # de Forms, ~1,4 GB, era aproximadamente el doble de la real).
+    vistos: set[int] = set()
     for r in forms_raiz:
         try:
             for q in [r] + r.children(recursive=True):
+                if q.pid in vistos:
+                    continue
+                vistos.add(q.pid)
                 try:
                     q.info = {"name": q.name()}
                     out["forms"].append((q, tipo_forms(q, " ".join(q.cmdline()))))
@@ -76,6 +83,11 @@ def procesos() -> dict[str, list[tuple[psutil.Process, str]]]:
                     pass
         except psutil.Error:
             pass
+    for k in ("network_engine", "monitor"):
+        unicos = {}
+        for p, t in out[k]:
+            unicos.setdefault(p.pid, (p, t))
+        out[k] = list(unicos.values())
     return out
 
 
@@ -123,7 +135,8 @@ for i in range(1, N + 1):
     st, r = S.preparar(e)
     t2 = time.time()
     if st != 200 or not (r or {}).get("envio_permitido"):
-        fallos.append({"i": i, "paso": "preparar", "status": st, "motivo": str((r or {}).get("motivo") or (r or {}).get("detail"))[:160]})
+        fallos.append({"i": i, "paso": "preparar", "status": st, "verificado": (r or {}).get("verificado"), "faltan": (r or {}).get("faltan"),
+                       "motivo": str((r or {}).get("motivo") or (r or {}).get("detail"))[:160]})
         continue
     st, s = S.enviar()
     t3 = time.time()
