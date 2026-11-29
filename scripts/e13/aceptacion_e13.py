@@ -126,12 +126,23 @@ except ValueError:
     alc = {}
 res["loopback_informativo"] = {str(p): {"proceso": nombres.get(p), "cuenta_conector": alc.get(str(p))} for p in puertos}
 
+# Red del conector (prueba_red_e13.py, ejecutada justo antes): proxy autorizado y loopback cerrado. Forma parte del resultado.
+_red = SAL / "resultado_red_e13.json"
+if _red.exists() and time.time() - _red.stat().st_mtime < 3600:
+    _r = json.loads(_red.read_text("utf-8"))
+    res["red_R1_R12"] = {"veredicto": _r.get("veredicto"), "pruebas": {p["id"]: p["ok"] for p in _r.get("pruebas", [])}}
+    if _r.get("veredicto") != "PASA":
+        res["fallos"].append("RED")
+else:
+    res["red_R1_R12"] = {"veredicto": "NO_EJECUTADA"}
+    res["fallos"].append("RED_NO_EJECUTADA")
 res["veredicto"] = "AISLAMIENTO_DEMOSTRADO_EN_ESTE_ENTORNO" if not res["fallos"] else "FALLA"
 (SAL / "resultado_A1_A11.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), "utf-8")
 lineas = [f"# Aislamiento A1–A11 · {res['ejecutado_en']} · cuenta {CUENTA}", "", f"**Veredicto: {res['veredicto']}**", "",
           f"- A1–A9 (sonda como la cuenta): {'OK' if res['A1_A9']['ok'] else 'FALLA'} · {json.dumps(res['A1_A9'], ensure_ascii=False)}",
           f"- Rutas comprobadas: {', '.join(res['rutas_comprobadas'])}",
           f"- A10 (nada queda vivo): {'OK' if res['A10']['ok'] else 'FALLA'} · {json.dumps(res['A10'], ensure_ascii=False)}",
+          f"- Red R1–R12 (proxy autorizado, sin salida directa, loopback cerrado): {res['red_R1_R12']['veredicto']} · {json.dumps(res['red_R1_R12'].get('pruebas'), ensure_ascii=False)}",
           f"- A11 (Forms real como la cuenta): {'OK' if res['A11']['ok'] else 'FALLA'} · {json.dumps(res['A11'], ensure_ascii=False)[:1200]}",
           "", "## Informativo: servicios de 127.0.0.1 que la cuenta alcanza (el cortafuegos no filtra loopback)", "",
           *[f"- {p}: {v['proceso']} → {v['cuenta_conector']}" for p, v in res["loopback_informativo"].items()],
