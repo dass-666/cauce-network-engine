@@ -95,6 +95,7 @@ class Cliente:
 
 def escenario(nombre: str, titulo: str, n: int, preparar, durante=None, restaurar=True, plazo: float = 2.5) -> dict:
     srv = LabServer(port=0).start()
+    srv.httpd.handle_error = lambda *a: None      # los cortes provocados no son errores del servidor
     rele = Rele(0, srv.port)
     cli = Cliente(f"http://127.0.0.1:{rele.puerto}", plazo)
     claves = [f"{nombre}-{i:03d}-{secrets.token_hex(3)}" for i in range(n)]
@@ -137,6 +138,7 @@ def sin_clave() -> dict:
     """N10: sin clave de idempotencia y con la respuesta perdida, el cliente no puede preguntar por «su» escritura:
     queda incierta para una persona y NO se repite. El servidor muestra que llegó exactamente una vez cada una."""
     srv = LabServer(port=0).start()
+    srv.httpd.handle_error = lambda *a: None      # los cortes provocados no son errores del servidor
     rele = Rele(0, srv.port)
     base = f"http://127.0.0.1:{rele.puerto}"
     rele.modo("cortar_respuesta", bytes_=0)
@@ -167,6 +169,7 @@ def sesion_navegador(caida_s: float = 6.0) -> dict:
     except ImportError:
         return {"id": "F4s-F9s", "titulo": "sesión de navegador durante una caída", "omitido": "sin Playwright en este Python", "ok": None}
     srv = LabServer(port=0).start()
+    srv.httpd.handle_error = lambda *a: None      # los cortes provocados no son errores del servidor
     rele = Rele(0, srv.port)
     sid = "sim-" + secrets.token_hex(4)
     try:

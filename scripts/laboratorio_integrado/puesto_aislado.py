@@ -146,8 +146,16 @@ def preparar_conector(lab, decir=print) -> dict:
         (sp / "sitecustomize.py").write_text("import cauce_socketpair\ncauce_socketpair.instalar()\n", "utf-8")
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("MONITOREO_", "CAUCE_"))}
         env["PLAYWRIGHT_BROWSERS_PATH"] = str(navegadores(lab))
-        decir("  Chromium para la cuenta restringida (se descarga una vez) …")
-        r = subprocess.run([str(python_conector(lab)), "-m", "playwright", "install", "chromium"], env=env)
+        origen = getattr(lab, "navegadores", None)
+        if origen is not None and Path(origen).is_dir() and not navegadores(lab).exists():
+            # el mismo Chromium que ya instaló el laboratorio (misma versión de Playwright): se copia, no se descarga
+            decir("  Chromium para la cuenta restringida (copia del que ya está instalado) …")
+            shutil.copytree(origen, navegadores(lab))
+        else:
+            decir("  Chromium para la cuenta restringida …")
+        # idempotente: si la copia ya trae la revisión que pide este Playwright, no descarga nada
+        r = subprocess.run([str(python_conector(lab)), "-m", "playwright", "install", "chromium"], env=env,
+                           stdout=subprocess.DEVNULL)
         if r.returncode != 0:
             raise RuntimeError("no se pudo instalar Chromium para la cuenta")
         (destino / "cauce_conector.json").write_text(json.dumps(
