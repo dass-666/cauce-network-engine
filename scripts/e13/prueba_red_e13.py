@@ -29,7 +29,7 @@ SAL = H / "Cauce-AI-Center" / "cauce-lab-e13" / "aislamiento"
 sys.path.insert(0, str(Path(sys.argv[1]) if len(sys.argv) > 1 else LAB / "monitor"))
 os.environ["MONITOREO_DATA_DIR"] = str(LAB / "datos" / "monitor")
 from monitoreo.autorrelleno import aislamiento_lab as al  # noqa: E402
-from monitoreo.conector.proxy_salida import ProxySalida, resolver_sistema  # noqa: E402
+from monitoreo.proxy_salida import ProxySalida, resolver_sistema  # noqa: E402
 
 cfg = al.leer_config({"MONITOREO_AUTORRELLENO_AISLAMIENTO": "cuenta_restringida", "MONITOREO_FORMS_CUENTA": "cauce_conector",
                       "MONITOREO_FORMS_CLAVE_DPAPI": str(LAB / "datos" / "claves" / "conector.dpapi"),
