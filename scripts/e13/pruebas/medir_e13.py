@@ -27,8 +27,19 @@ SAL = Path(sys.argv[1]); SAL.mkdir(parents=True, exist_ok=True)
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 20
 
 
+def _sesion_forms():
+    try:
+        u = (LAB / "datos" / "forms" / "estado" / "interfaz_sesion.url").read_text("utf-8").strip()
+        return u, u.split("#sesion=", 1)[1] if "#sesion=" in u else ""
+    except OSError:
+        return None, ""
+
+
+FORMS_URL, SESION = _sesion_forms()
+
+
 def http(m, url, body=None, tok=None, t=180):
-    h = {"Content-Type": "application/json", **({"Authorization": "Bearer " + tok} if tok else {})}
+    h = {"Content-Type": "application/json", **({"X-Cauce-Sesion": SESION} if SESION and url.startswith(F) else {}), **({"Authorization": "Bearer " + tok} if tok else {})}
     req = urllib.request.Request(url, method=m, headers=h, data=None if body is None else json.dumps(body).encode())
     try:
         with urllib.request.urlopen(req, timeout=t) as r:

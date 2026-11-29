@@ -40,8 +40,19 @@ def paso(nombre, ok, **det):
     print(f"[{'OK' if ok else 'FALLA'}] {nombre} {json.dumps(det, ensure_ascii=False)[:260]}", flush=True)
 
 
+def _sesion_forms():
+    try:
+        u = (LAB / "datos" / "forms" / "estado" / "interfaz_sesion.url").read_text("utf-8").strip()
+        return u, u.split("#sesion=", 1)[1] if "#sesion=" in u else ""
+    except OSError:
+        return None, ""
+
+
+FORMS_URL, SESION = _sesion_forms()
+
+
 def http(m, url, body=None, tok=None, t=180):
-    h = {"Content-Type": "application/json"}
+    h = {"Content-Type": "application/json", **({"X-Cauce-Sesion": SESION} if SESION and url.startswith(F) else {})}
     if tok:
         h["Authorization"] = "Bearer " + tok
     req = urllib.request.Request(url, method=m, headers=h, data=None if body is None else json.dumps(body).encode())
@@ -145,7 +156,7 @@ with sync_playwright() as pw:
          codigos=[e["codigo"] for e in exps], estados=[e["estado"] for e in exps])
 
     # B ------------------------------------------------------------------------------------------------------------
-    fo.goto(F + "/")
+    fo.goto(FORMS_URL or (F + "/"))
     perfil = {"version": 1, "formulario_id": "frm_tramite_lab", "perfil": "tramite_lab",
               "nombre": "Trámite de laboratorio (portal propio E13)", "url": P + "/tramite",
               "campos_formulario": {"expediente": "tramite::expediente", "nombre": "tramite::nombre", "correo": "tramite::correo",
@@ -213,7 +224,7 @@ with sync_playwright() as pw:
 
     # D ------------------------------------------------------------------------------------------------------------
     fo.bring_to_front()
-    fo.reload()
+    fo.goto(FORMS_URL or (F + "/"))
     t = texto(fo, "#trabajo", lambda t: exps[0]["codigo"] in t or f"EXP-{base + 1}" in t, 20)
     paso("D1 Forms muestra el expediente en proceso y la modalidad", f"EXP-{base + 1}" in t and "upervisada" in t, trabajo=t[:240])
     fo.fill("#frase", "ENVIAR")
@@ -242,7 +253,7 @@ with sync_playwright() as pw:
     v = preparar_desde_monitor(exps[1])
     st, r = http("POST", F + "/api/submit", {"phrase": "ENVIAR"})
     fo.bring_to_front()
-    fo.reload()
+    fo.goto(FORMS_URL or (F + "/"))
     fo.wait_for_timeout(1500)
     foto(fo, "F_forms_manual.png")
     s2 = http("GET", P + "/_lab/estadisticas")[1]
@@ -281,7 +292,7 @@ with sync_playwright() as pw:
 
     # G ------------------------------------------------------------------------------------------------------------
     fo.bring_to_front()
-    fo.goto(F + "/")
+    fo.goto(FORMS_URL or (F + "/"))
     fo.click("button.tab[data-tab=url]")
     fo.fill("#url-in", P + "/tramite")
     fo.check("#url-auth")

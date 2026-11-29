@@ -115,6 +115,22 @@ def detener_portal() -> str:
     return f"portal de demostración detenido (PID {pid})"
 
 
+def url_forms(espera_s: float = 15.0) -> str:
+    """Forms E13 escribe su URL con el testigo de sesión (#sesion=…) en su carpeta de datos: sin él, la interfaz no muestra
+    valores ni capturas. El fragmento no viaja al servidor ni queda en registros."""
+    f = E.e10_lab() / "datos" / "forms" / "estado" / "interfaz_sesion.url"
+    fin = time.time() + espera_s
+    while time.time() < fin:
+        try:
+            u = f.read_text("utf-8").strip()
+            if u.startswith("http://127.0.0.1:"):
+                return u
+        except OSError:
+            pass
+        time.sleep(0.5)
+    return f"http://127.0.0.1:{8865 + E.DESPLAZAMIENTO}/"
+
+
 def demo(abrir: bool = True) -> int:
     err = E.comprobar() + otras_paradas()
     if err:
@@ -152,7 +168,7 @@ def demo(abrir: bool = True) -> int:
         E.decir(f"ERROR: el portal propio no respondió en {PUERTO_PORTAL}")
         return 1
     urls = {"Monitor (pantalla Red)": f"http://127.0.0.1:{8100 + E.DESPLAZAMIENTO}/#red",
-            "Forms (puesto)": f"http://127.0.0.1:{8865 + E.DESPLAZAMIENTO}/",
+            "Forms (puesto)": url_forms(),
             "Portal propio (trámite ficticio)": f"http://127.0.0.1:{PUERTO_PORTAL}/tramite"}
     E.decir("")
     for k, u in urls.items():
