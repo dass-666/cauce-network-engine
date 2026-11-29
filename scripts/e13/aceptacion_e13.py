@@ -32,7 +32,10 @@ sys.path.insert(0, str(LAB / "monitor"))
 os.environ["MONITOREO_DATA_DIR"] = str(LAB / "datos" / "monitor")
 extra = [LAB / "datos", H / "cauce-lab-e12" / "datos", H / "cauce-lab-e11" / "datos", H / "Cauce-AI-Center",
          Path(r"C:\cauce-msi"), Path(r"C:\cauce-respaldos"), Path(r"D:\cauce-respaldos"), Path(r"C:\cauce-coincidencia"),
-         Path(r"D:\jarvis-1.0-saturno-lab"), Path(r"D:\tailscale-backups"), Path(r"D:\Movidos_desde_C"), Path(r"C:\Jarvis")]
+         Path(r"D:\jarvis-1.0-saturno-lab"), Path(r"D:\tailscale-backups"), Path(r"D:\Movidos_desde_C"), Path(r"C:\Jarvis"),
+         # restringidas el 29-11 (RESTRINGIR_PRIVADAS_E13.ps1): Jarvis Personal, B1 y Guardian
+         Path(r"C:\jarvis-personal-e7-5"), Path(r"D:\jarvis-b1-validacion"), Path(r"D:\jarvis-saturno-guardian"),
+         Path(r"D:\jarvis-saturno-guardian-fix")]
 env_cfg = {"MONITOREO_AUTORRELLENO_AISLAMIENTO": "cuenta_restringida", "MONITOREO_FORMS_CUENTA": CUENTA,
            "MONITOREO_FORMS_CLAVE_DPAPI": str(LAB / "datos" / "claves" / "conector.dpapi"),
            "MONITOREO_FORMS_TRABAJO": str(RAIZ / "trabajo"), "MONITOREO_AISLAMIENTO_RED_DESTINO": "1.1.1.1:443",
@@ -93,6 +96,36 @@ res["A10"] = {"ok": not vivos and not r3.sobrevivientes, "estado_tras_plazo": r3
 if not res["A10"]["ok"]:
     res["fallos"].append("A10")
 
+# Informativo (no es A1–A11): servicios en 127.0.0.1 que la cuenta ALCANZA. El cortafuegos de Windows no filtra el
+# tráfico de loopback, así que la protección de cada servicio local es su propia autenticación. Solo se abre y se cierra
+# la conexión TCP: no se envía nada (para no tocar, por ejemplo, el relevo de Jarvis hacia Qwen).
+import psutil  # noqa: E402
+_esc = [c for c in psutil.net_connections("tcp") if c.status == "LISTEN" and c.laddr.ip in ("127.0.0.1", "0.0.0.0")]
+puertos = sorted({c.laddr.port for c in _esc})
+nombres = {}
+for c in _esc:
+    try:
+        nombres[c.laddr.port] = psutil.Process(c.pid).name() if c.pid else None
+    except psutil.Error:
+        pass
+PROG = ("import json,socket,sys\n"
+        "r={}\n"
+        "for p in json.loads(sys.argv[1]):\n"
+        "    s=socket.socket(); s.settimeout(1.5)\n"
+        "    try:\n"
+        "        s.connect(('127.0.0.1',p)); r[p]='ALCANZABLE'\n"
+        "    except OSError as e:\n"
+        "        r[p]=type(e).__name__\n"
+        "    finally:\n"
+        "        s.close()\n"
+        "print(json.dumps(r))")
+r4 = lz.lanzar([str(PY), "-c", PROG, json.dumps(puertos)], cwd=str(RAIZ / "trabajo"), env=env_forms, plazo_s=120)
+try:
+    alc = json.loads(r4.stdout)
+except ValueError:
+    alc = {}
+res["loopback_informativo"] = {str(p): {"proceso": nombres.get(p), "cuenta_conector": alc.get(str(p))} for p in puertos}
+
 res["veredicto"] = "AISLAMIENTO_DEMOSTRADO_EN_ESTE_ENTORNO" if not res["fallos"] else "FALLA"
 (SAL / "resultado_A1_A11.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), "utf-8")
 lineas = [f"# Aislamiento A1–A11 · {res['ejecutado_en']} · cuenta {CUENTA}", "", f"**Veredicto: {res['veredicto']}**", "",
@@ -100,6 +133,8 @@ lineas = [f"# Aislamiento A1–A11 · {res['ejecutado_en']} · cuenta {CUENTA}",
           f"- Rutas comprobadas: {', '.join(res['rutas_comprobadas'])}",
           f"- A10 (nada queda vivo): {'OK' if res['A10']['ok'] else 'FALLA'} · {json.dumps(res['A10'], ensure_ascii=False)}",
           f"- A11 (Forms real como la cuenta): {'OK' if res['A11']['ok'] else 'FALLA'} · {json.dumps(res['A11'], ensure_ascii=False)[:1200]}",
+          "", "## Informativo: servicios de 127.0.0.1 que la cuenta alcanza (el cortafuegos no filtra loopback)", "",
+          *[f"- {p}: {v['proceso']} → {v['cuenta_conector']}" for p, v in res["loopback_informativo"].items()],
           "", "No firmado. Para firmar (solo la persona responsable, tras revisarlo):",
           r"`python scripts\firmar_aislamiento.py <este JSON> --cuenta cauce_conector --clave <...\datos\claves\firma_aislamiento.dpapi> --salida <...\datos\claves\aislamiento_firmado.json>`"]
 (SAL / "resultado_A1_A11.md").write_text("\n".join(lineas) + "\n", "utf-8")
