@@ -13,10 +13,10 @@
   },
   "forms": {
     "repo": "dass-666/CAUCE-UNIVERSAL-CONEXION",
-    "commit": "c3a1acdfd1857f494b16d0796a9e79cbaa3c2a6d",
+    "commit": "dae966f0b8518dab1e0f806d3ab5f78e272b14af",
     "rama": "claude/project-thread-m2hmgq",
     "version": "0.2.0rc2",
-    "_nota": "Forms E12 (PR #8, borrador): perfiles de formulario desde la interfaz, modalidades manual/supervisada/automática (automática apagada por defecto, solo portal propio idempotente), foco, bloqueo del envío con diferencias y análisis con etapas y controles. Contrato con Monitor y NE sin cambios."
+    "_nota": "Forms E12 (PR #8, borrador): c3a1acd (perfiles en la interfaz, modalidades, etapas) + dae966f (aprobación con huella de todas las correspondencias, sin ids repetidos, reintentos por foco en el informe). Contrato con Monitor y NE sin cambios."
   },
   "puertos": {
     "monitor": 8100,

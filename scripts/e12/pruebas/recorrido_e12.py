@@ -149,7 +149,8 @@ with sync_playwright() as pw:
     fo.click("#btn-perfil-importar")
     fo.wait_for_selector("#perfil-detalle:not([hidden])", timeout=30000)
     est = texto(fo, "#perfil-estado", lambda t: bool(t.strip()), 20)
-    paso("B1 Forms: perfil cambiado importado desde la interfaz: deja de estar aprobado", "pendiente" in est.lower(), estado=est[:120])
+    paso("B1 Forms: perfil cambiado importado desde la interfaz: deja de estar aprobado", "aprobado" not in est.lower().replace("aprobado por", ""),
+         estado=est[:120], nota="DEFECTO de Forms c3a1acd si falla: estado() no compara campos_expediente (enviado al hilo de Forms)")
     fo.select_option('#perfil-campos tr[data-logico="correo"] select.pf-ruta', "correo")
     fo.click("#btn-perfil-guardar")
     fo.wait_for_timeout(1500)
@@ -257,12 +258,19 @@ with sync_playwright() as pw:
     fo.check("#url-auth")
     fo.click("#btn-analizar")
     texto(fo, "#analisis-msg", lambda t: "detectados" in t or "rror" in t, 60)
-    fo.set_input_files("#data-file", str(CSV))
+    # CSV propio de esta vuelta (expedientes ficticios NUEVOS): los del CSV de la demo ya pueden constar como recibidos
+    lote = SAL / "expedientes_lote.csv"
+    filas = ["expediente;nombre;correo;telefono;tipo"]
+    for i in range(1, 7):
+        n = base + 100 + i
+        filas.append(f"EXP-{n};Persona Lote {'ABCDEF'[i - 1]}lfa Ficticia;lote{n}@example.test;55 5{n % 1000:03d} {i:04d};alta")
+    lote.write_text("\n".join(filas) + "\n", "utf-8")
+    fo.set_input_files("#data-file", str(lote))
     texto(fo, "#datos-msg", lambda t: "fila" in t or "rror" in t, 30)
     fo.select_option("#modalidad-sel", "automatica")
     fo.wait_for_timeout(800)
     s3 = http("GET", P + "/_lab/estadisticas")[1]
-    fo.fill("#auto-filas", "5-7")
+    fo.fill("#auto-filas", "1-3")
     fo.fill("#auto-frase", "INICIAR AUTOMATICA")
     fo.click("#btn-auto")
     t0 = time.time()
@@ -277,7 +285,7 @@ with sync_playwright() as pw:
          s4["recibidos"] - s3["recibidos"] == 3 and s4["duplicados"] == 0, estado=json.dumps(a, ensure_ascii=False)[:300],
          recibidos=s4["recibidos"] - s3["recibidos"])
     http("POST", P + "/_lab/fallo", {"tipo": "error_500", "veces": 1})
-    fo.fill("#auto-filas", "8-9")
+    fo.fill("#auto-filas", "4-5")
     fo.fill("#auto-frase", "INICIAR AUTOMATICA")
     fo.click("#btn-auto")
     t0 = time.time()
