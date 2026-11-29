@@ -1,0 +1,28 @@
+{
+  "_nota": "Combinación E13 (preparación operativa, LABORATORIO, sin fusionar). Carpeta %USERPROFILE%\\cauce-lab-e13, puertos +500. No sustituye a E11 ni E12.",
+  "network_engine": {
+    "version": "0.2.0.dev0",
+    "rama": "claude/e13-validacion-final"
+  },
+  "monitor": {
+    "repo": "dass-666/cauce-monitor-engine",
+    "commit": "585031645964b070b0f20dd8f49143605b9391a8",
+    "rama": "claude/project-thread-91e9y6",
+    "version": "2.2.2-dev",
+    "_nota": "1ffbb47 (PR #19) + E12 (puesto Forms desde la ficha) + E13 585031: puede_lanzar() con comprobación activa y conciliación del resultado de Forms en el historial."
+  },
+  "forms": {
+    "repo": "dass-666/CAUCE-UNIVERSAL-CONEXION",
+    "commit": "3f178d7c021f33b995e5aee574e394547d4b920a",
+    "rama": "claude/project-thread-m2hmgq",
+    "version": "0.2.0rc2",
+    "_nota": "Forms E13 (PR #8, borrador): c3a1acd (perfiles en la interfaz, modalidades, etapas) + dae966f (aprobación con huella de todas las correspondencias, sin ids repetidos, reintentos por foco en el informe) + 3f178d7 (la lista de perfiles se carga al abrir la página). Contrato con Monitor y NE sin cambios."
+  },
+  "puertos": {
+    "monitor": 8100,
+    "forms": 8865,
+    "network_engine": 8880,
+    "servidor_laboratorio": 8870
+  },
+  "_puertos": "Base del laboratorio; E13 los desplaza +500 (Monitor 8600, Forms 9365, Network Engine 9380, portal propio 9370). RC2 usa +0, RC3 +100 y E10 +200."
+}
