@@ -202,7 +202,11 @@ def iniciar(abrir: bool = True) -> int:
     lab = E.e10_lab()
     E.decir("E14 · laboratorio: red SIMULADA, portal PROPIO en 127.0.0.1, expedientes FICTICIOS.")
     _aviso_modo()
-    # el portal propio va PRIMERO: el puesto aislado lo necesita al arrancar y es de la cuenta de Monitor
+    if E.lab_py("iniciar", "--modo", "simulado", "--no-abrir") != 0:
+        E.decir("ERROR: no arrancaron los tres motores (ver arriba). Usa «Detener» y vuelve a intentarlo.")
+        return 1
+    # portal propio (de la cuenta de Monitor): después de los motores, porque el laboratorio comprueba ANTES que
+    # sus puertos —incluido este— están libres
     (lab / "informes").mkdir(parents=True, exist_ok=True)
     bin_ = "Scripts" if E.WINDOWS else "bin"
     py_f = lab / "forms" / ".venv" / bin_ / ("python.exe" if E.WINDOWS else "python")
@@ -218,9 +222,7 @@ def iniciar(abrir: bool = True) -> int:
         time.sleep(0.5)
     else:
         E.decir(f"ERROR: el portal propio no respondió en {T.PUERTO_PORTAL}")
-        return 1
-    if E.lab_py("iniciar", "--modo", "simulado", "--no-abrir") != 0:
-        E.decir("ERROR: no arrancaron los tres motores (ver arriba). Usa «Detener» y vuelve a intentarlo.")
+        detener()
         return 1
     E.decir("")
     for k, u in urls().items():
