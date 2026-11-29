@@ -106,9 +106,12 @@ def abierto(puerto: int) -> bool:
         return s.connect_ex(("127.0.0.1", puerto)) == 0
 
 
-def pedir(url: str):
+def pedir(url: str, cab: dict | None = None, prueba: list | None = None):
     try:
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=10) as r:
+        req = urllib.request.Request(url, headers=cab or {})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=10) as r:
+            if prueba is not None:
+                prueba.append(r.headers.get("X-Cauce-Prueba"))
             return r.status, json.loads(r.read() or b"null")
     except urllib.error.HTTPError as e:
         return e.code, None
@@ -145,12 +148,21 @@ try:
     anotar("S1", "puerta abierta: puesto ACTIVO y quien escucha en el puerto de Forms es la cuenta restringida",
            e["estado"] == ps.ACTIVO and quien is True, estado=e["estado"], puerta=(e.get("puerta") or "")[:160],
            escucha_la_cuenta=quien, procesos_de_la_cuenta=vivos(), arranque_s=t_arranque, fin=e.get("ultimo_fin"))
-    st, mod = pedir(f"http://127.0.0.1:{a.puerto}/api/modalidad")
-    st2, _ = pedir(f"http://127.0.0.1:{a.puerto}/api/perfiles-formulario")
+    import hashlib
+    import hmac
+    sin_cred, _ = pedir(f"http://127.0.0.1:{a.puerto}/api/perfiles-formulario")
+    secreto, reto, prueba = ps.secreto_sesion() or "", "reto-" + os.urandom(12).hex(), []
+    cab = {"X-Cauce-Monitor": secreto, "X-Cauce-Reto": reto}
+    st, mod = pedir(f"http://127.0.0.1:{a.puerto}/api/modalidad", cab, prueba)
+    st2, _ = pedir(f"http://127.0.0.1:{a.puerto}/api/perfiles-formulario", cab)
+    demostrado = bool(secreto) and prueba and prueba[0] == hmac.new(secreto.encode(), reto.encode(), hashlib.sha256).hexdigest()
     texto_estado = json.dumps(ps.estado(ENV))
-    anotar("S2", "la interfaz de Forms responde; modalidad por defecto (no automática); el estado no lleva la clave",
-           st == 200 and st2 == 200 and (mod or {}).get("modalidad") != "automatica" and "CAUCE_PROXY_CLAVE" not in texto_estado,
-           modalidad=(mod or {}).get("modalidad"), perfiles_http=st2, firma=ps.estado(ENV)["firma"])
+    anotar("S2", "Forms exige credencial (401 sin ella), responde a Monitor con el secreto de la sesión y demuestra tenerlo; "
+           "modalidad no automática; el estado no lleva claves",
+           sin_cred in (401, 403) and st == 200 and st2 == 200 and demostrado and (mod or {}).get("modalidad") != "automatica"
+           and "CAUCE_PROXY_CLAVE" not in texto_estado and (not secreto or secreto not in texto_estado),
+           sin_credencial=sin_cred, con_secreto=st, forms_demuestra_el_secreto=bool(demostrado),
+           modalidad=(mod or {}).get("modalidad"), firma=ps.estado(ENV)["firma"])
     c1, c2 = connect("www.selenium.dev:443"), connect("example.org:443")
     anotar("S3", "el proxy exige credencial: 407 sin ella, también para un dominio autorizado", c1 == 407 and c2 == 407,
            autorizado_sin_credencial=c1, no_autorizado_sin_credencial=c2, dominios=ps.estado(ENV)["proxy"]["dominios"])
