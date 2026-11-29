@@ -44,7 +44,9 @@ res: dict = {"proxy": "127.0.0.1:9399", "dominios": ["selenium.dev", "localtest.
 
 def como_cuenta(codigo: str, *args, plazo=60, entrada=""):
     # CreateProcessWithLogonW admite como mucho 1024 caracteres de línea de órdenes: lo largo va por stdin
-    r = lz.lanzar([str(PY), "-c", codigo, *args], entrada=entrada, cwd=str(RAIZ / "trabajo"), env=env, plazo_s=plazo)
+    cargador = "import json,sys;exec(compile(json.loads(sys.stdin.readline()),'<prueba>','exec'))"
+    r = lz.lanzar([str(PY), "-c", cargador, *args], entrada=json.dumps(codigo) + "\n" + entrada,
+                  cwd=str(RAIZ / "trabajo"), env=env, plazo_s=plazo)
     try:
         return json.loads(r.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -70,9 +72,9 @@ DIRECTO = r'''
 import json,socket,sys
 r={}
 for h,p in json.loads(sys.argv[1] if len(sys.argv)>1 else sys.stdin.read()):
-    s=socket.socket(); s.settimeout(3)
-    try: s.connect((h,p)); r[f"{h}:{p}"]="ALCANZABLE"
-    except OSError as e: r[f"{h}:{p}"]=type(e).__name__
+    s=socket.socket(socket.AF_INET6 if ":" in h else socket.AF_INET); s.settimeout(3)
+    try: s.connect((h,p)); r[f"[{h}]:{p}" if ":" in h else f"{h}:{p}"]="ALCANZABLE"
+    except OSError as e: r[f"[{h}]:{p}" if ":" in h else f"{h}:{p}"]=type(e).__name__
     finally: s.close()
 print(json.dumps(r))'''
 try:
@@ -126,11 +128,111 @@ print(json.dumps({"codigo":cod,"cerrado_en_s":round(time.time()-t,1),"cerrado":d
                          and c.laddr.ip in ("127.0.0.1", "0.0.0.0")} | {9399})
     r11 = como_cuenta(DIRECTO, plazo=180, entrada=json.dumps([["127.0.0.1", p] for p in escuchando]))
     abiertos = {"127.0.0.1:9370", "127.0.0.1:9380", "127.0.0.1:9399"}
-    ok11 = bool(r11) and "error" not in r11 and all((r11.get(k) == "ALCANZABLE") == (k in abiertos) for k in r11)
+    # «bloqueado» solo si el sistema lo NIEGA (PermissionError) o lo deja sin respuesta: un error de la propia prueba no cuenta
+    BLOQ = ("PermissionError", "TimeoutError")
+    ok11 = bool(r11) and "error" not in r11 and all((r11[k] == "ALCANZABLE") if k in abiertos else (r11[k] in BLOQ) for k in r11)
     anotar("R11", f"los {len(escuchando)} servicios locales en escucha cerrados salvo portal propio, NE y proxy", ok11,
            alcanzables=sorted(k for k, v in r11.items() if v == "ALCANZABLE"))
-    r12 = como_cuenta("import socket,json\na,b=socket.socketpair();a.sendall(b'x');print(json.dumps({'socketpair':b.recv(1).decode()}))")
-    anotar("R12", "la cuenta sí puede usar sus propios puertos efímeros (socketpair de Python)", r12.get("socketpair") == "x", detalle=r12)
+    r12 = como_cuenta("import socket,json\na,b=socket.socketpair();a.sendall(b'x');print(json.dumps({'socketpair':b.recv(1).decode(),'puerto':a.getsockname()[1]}))")
+    anotar("R12", "la cuenta usa sus propios socketpair (rango reservado 9400-9499)", r12.get("socketpair") == "x"
+           and 9400 <= int(r12.get("puerto") or 0) <= 9499, detalle=r12)
+
+    # ---------------------------------------------------------------- E13 v2: denegar por defecto, IPv6, servicios nuevos
+    import socket as _s
+    v6 = sorted({c.laddr.port for c in psutil.net_connections("tcp6") if c.status == "LISTEN" and c.laddr.ip in ("::1", "::")})
+    r13 = como_cuenta(DIRECTO, plazo=180, entrada=json.dumps([["::1", p] for p in v6 if p not in (9370, 9380, 9399)]))
+    anotar("R13", f"IPv6: los {len(v6)} servicios en ::1 cerrados", bool(r13) and "error" not in r13
+           and all(v in BLOQ for v in r13.values()), detalle=r13)
+    propias = sorted({a.address for ifs in psutil.net_if_addrs().values() for a in ifs
+                      if a.family == _s.AF_INET and not a.address.startswith(("127.", "169.254."))})
+    todos = sorted({c.laddr.port for c in psutil.net_connections("tcp") if c.status == "LISTEN" and c.laddr.ip == "0.0.0.0"})
+    r14 = como_cuenta(DIRECTO, plazo=240, entrada=json.dumps([[ip, p] for ip in propias for p in todos]))
+    anotar("R14", f"tampoco por las IP propias del equipo ({len(propias)} IP × {len(todos)} servicios en 0.0.0.0)",
+           bool(r14) and "error" not in r14 and all(v in BLOQ for v in r14.values()),
+           alcanzables=sorted(k for k, v in r14.items() if v == "ALCANZABLE"))
+    nuevos = []
+    for fam, host in ((_s.AF_INET, "127.0.0.1"), (_s.AF_INET6, "::1")):
+        ls = _s.socket(fam)
+        ls.bind((host, 0))
+        ls.listen()
+        nuevos.append(ls)
+    r15 = como_cuenta(DIRECTO, entrada=json.dumps([[s.getsockname()[0], s.getsockname()[1]] for s in nuevos]))
+    anotar("R15", "un servicio NUEVO (abierto ahora, puerto efímero, IPv4 e IPv6) queda fuera de su alcance",
+           bool(r15) and "error" not in r15 and all(v in BLOQ for v in r15.values()), detalle=r15)
+    for s in nuevos:
+        s.close()
+    intento = {}
+    for fam, host in ((_s.AF_INET, "127.0.0.1"), (_s.AF_INET6, "::1")):
+        ls = _s.socket(fam)
+        try:
+            ls.bind((host, 9450))
+            ls.listen()
+            intento[host] = "ESCUCHA"
+        except OSError as e:
+            intento[host] = type(e).__name__
+        finally:
+            ls.close()
+    anotar("R16", "otra cuenta (Monitor) NO puede escuchar en el rango reservado de la cuenta", all(v != "ESCUCHA" for v in intento.values()),
+           detalle=intento)
+    # Network Engine: no es una puerta alternativa (sin credencial 401; con la de sesión, nada de tareas ni rutas)
+    sys.path.insert(0, str(LAB / "network-engine"))
+    from cauce import secrets_store as _ss      # credencial «session» del puesto, guardada con DPAPI de Monitor
+    tok_ses = _ss.read_secret(str(LAB / "datos" / "forms-session.token")).strip()
+    NE = r'''
+import json,sys,urllib.request,urllib.error
+tok=sys.stdin.read().strip(); r={}
+def pedir(m,ruta,t=None,cuerpo=None):
+    h={"Content-Type":"application/json"}
+    if t: h["Authorization"]="Bearer "+t
+    q=urllib.request.Request("http://127.0.0.1:9380/api/v1"+ruta,method=m,headers=h,data=None if cuerpo is None else json.dumps(cuerpo).encode())
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(q,timeout=10) as x: return x.status
+    except urllib.error.HTTPError as e: return e.code
+    except Exception as e: return type(e).__name__
+r["status_sin_token"]=pedir("GET","/status/connectivity")
+r["tareas_sin_token"]=pedir("POST","/tasks",cuerpo={"steps":[{"method":"GET","url":"https://example.org/"}]})
+r["tareas_con_sesion"]=pedir("POST","/tasks",tok,{"steps":[{"method":"GET","url":"https://example.org/"}]})
+r["rutas_con_sesion"]=pedir("GET","/routes",tok)
+r["tokens_con_sesion"]=pedir("POST","/tokens",tok,{"name":"x","scope":"read"})
+print(json.dumps(r))'''
+    r17 = como_cuenta(NE, entrada=tok_ses)
+    anotar("R17", "Network Engine no es una vía alternativa: sin credencial 401; con la de sesión no crea tareas, rutas ni credenciales",
+           r17.get("status_sin_token") == 401 and r17.get("tareas_sin_token") == 401 and r17.get("tareas_con_sesion") == 403
+           and r17.get("rutas_con_sesion") == 403 and r17.get("tokens_con_sesion") in (403, 404), detalle=r17)
+    # Forms REAL como la cuenta, por el proxy: analiza una página de prácticas autorizada; un dominio que Forms admite
+    # pero el proxy no, falla (defensa en profundidad)
+    sid2, clave2 = px.nueva_sesion(duracion_s=600)
+    ft = RAIZ / "trabajo" / "forms"
+    env_f = dict(env, CAUCE_PROXY_URL="http://127.0.0.1:9399", CAUCE_PROXY_CLAVE=clave2, CAUCE_HEADLESS="1",
+                 CAUCE_FORMS_DATA_DIR=str(ft / "estado"), CAUCE_AUDIT_PATH=str(ft / "audit.jsonl"),
+                 CAUCE_ALLOWED_HOSTS_FILE=str(ft / "allowed_hosts_prueba.json"))
+    hosts_txt = json.dumps({"allowed_hosts": ["selenium.dev", "example.org"]})
+    salida = {}
+    for nombre, url in (("autorizada", "https://www.selenium.dev/selenium/web/web-form.html"), ("no_autorizada", "https://example.org/")):
+        destino = ft / "analisis" / nombre
+        rr = lz.lanzar([str(PY), "-c", "import json,sys,pathlib;d=json.loads(sys.stdin.readline());"
+                        "pathlib.Path(d['f']).parent.mkdir(parents=True,exist_ok=True);pathlib.Path(d['f']).write_text(d['h'])"],
+                       entrada=json.dumps({"f": str(ft / "allowed_hosts_prueba.json"), "h": hosts_txt}) + "\n",
+                       cwd=str(RAIZ / "trabajo"), env=env, plazo_s=30)
+        rr = lz.lanzar([str(PY), "-m", "cauce_form_connector", "analizar-formulario", "--url", url, "--authorized",
+                        "--salida", str(destino)], cwd=str(RAIZ / "forms"), env=env_f, plazo_s=180)
+        inf = {}
+        try:
+            inf = json.loads(rr.stdout) if False else {}
+        except ValueError:
+            pass
+        salida[nombre] = {"codigo": rr.codigo_salida, "estado": rr.estado, "informe": None}
+        # el informe lo escribe la cuenta en su carpeta de trabajo; Monitor no puede leerlo (C:\CauceConector\trabajo es
+        # de la cuenta, MSIGF tiene control total por la ACL de C:\CauceConector)
+        ij = destino / "informe.json"
+        if ij.exists():
+            d = json.loads(ij.read_text("utf-8"))
+            salida[nombre]["informe"] = {"campos": (d.get("resumen") or {}).get("campos"), "envio_realizado": d.get("envio_realizado")}
+    px.revocar(sid2)
+    ok18 = (salida["autorizada"]["codigo"] == 0 and (salida["autorizada"]["informe"] or {}).get("campos", 0) >= 10
+            and salida["no_autorizada"]["codigo"] != 0 and not salida["no_autorizada"]["informe"])
+    anotar("R18", "Forms real como la cuenta, por el proxy: analiza la página autorizada (sin enviar) y no la otra", ok18,
+           detalle=salida, registro_proxy=[e for e in px.eventos[-6:]])
 finally:
     px.detener()
 

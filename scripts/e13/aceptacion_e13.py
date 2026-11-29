@@ -136,13 +136,21 @@ if _red.exists() and time.time() - _red.stat().st_mtime < 3600:
 else:
     res["red_R1_R12"] = {"veredicto": "NO_EJECUTADA"}
     res["fallos"].append("RED_NO_EJECUTADA")
+# ¿Se ejecuta después de un reinicio de Windows posterior a la instalación de los filtros WFP?
+import psutil as _ps  # noqa: E402
+_inst = SAL / "instalacion_wfp.json"
+res["arranque_windows"] = datetime.fromtimestamp(_ps.boot_time(), timezone.utc).isoformat(timespec="seconds")
+res["filtros_instalados"] = json.loads(_inst.read_text("utf-8-sig")).get("instalado") if _inst.exists() else None
+res["tras_reinicio"] = bool(res["filtros_instalados"]) and res["arranque_windows"] > res["filtros_instalados"]
 res["veredicto"] = "AISLAMIENTO_DEMOSTRADO_EN_ESTE_ENTORNO" if not res["fallos"] else "FALLA"
 (SAL / "resultado_A1_A11.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), "utf-8")
 lineas = [f"# Aislamiento A1–A11 · {res['ejecutado_en']} · cuenta {CUENTA}", "", f"**Veredicto: {res['veredicto']}**", "",
+          f"- Arranque de Windows: {res['arranque_windows']} · filtros WFP instalados: {res['filtros_instalados']} · "
+          f"**ejecutado tras un reinicio: {'SÍ' if res['tras_reinicio'] else 'NO'}**",
           f"- A1–A9 (sonda como la cuenta): {'OK' if res['A1_A9']['ok'] else 'FALLA'} · {json.dumps(res['A1_A9'], ensure_ascii=False)}",
           f"- Rutas comprobadas: {', '.join(res['rutas_comprobadas'])}",
           f"- A10 (nada queda vivo): {'OK' if res['A10']['ok'] else 'FALLA'} · {json.dumps(res['A10'], ensure_ascii=False)}",
-          f"- Red R1–R12 (proxy autorizado, sin salida directa, loopback cerrado): {res['red_R1_R12']['veredicto']} · {json.dumps(res['red_R1_R12'].get('pruebas'), ensure_ascii=False)}",
+          f"- Red R1–R18 (proxy autorizado, sin salida directa, loopback denegado por defecto, IPv6, servicios nuevos, NE, Forms por el proxy): {res['red_R1_R12']['veredicto']} · {json.dumps(res['red_R1_R12'].get('pruebas'), ensure_ascii=False)}",
           f"- A11 (Forms real como la cuenta): {'OK' if res['A11']['ok'] else 'FALLA'} · {json.dumps(res['A11'], ensure_ascii=False)[:1200]}",
           "", "## Servicios de 127.0.0.1 que la cuenta alcanza (filtro WFP: solo portal propio, Network Engine y proxy)", "",
           *[f"- {p}: {v['proceso']} → {v['cuenta_conector']}" for p, v in res["loopback_informativo"].items()],
