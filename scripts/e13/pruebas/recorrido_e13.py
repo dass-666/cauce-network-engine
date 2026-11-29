@@ -82,6 +82,7 @@ user32 = ctypes.windll.user32
 
 
 def ventana_portal():
+    """La ventana VISIBLE del Chromium del puesto con el portal (la más grande, por si hay otras con el mismo título)."""
     encontradas = []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -94,7 +95,12 @@ def ventana_portal():
                 encontradas.append(hwnd)
         return True
     user32.EnumWindows(cb, 0)
-    return encontradas[0] if encontradas else None
+
+    def area(h):
+        r = wintypes.RECT()
+        user32.GetWindowRect(h, ctypes.byref(r))
+        return (r.right - r.left) * (r.bottom - r.top)
+    return max(encontradas, key=area) if encontradas else None
 
 
 def clic_en_ventana(hwnd, fx=0.85, fy=0.45):
@@ -266,7 +272,7 @@ with sync_playwright() as pw:
     campos = {c["campo"]: c["estado"] for c in r.get("campos") or []}
     silencioso = st == 200 and r.get("envio_permitido") and any(v not in ("ok", "ok_normalizado") for v in campos.values())
     paso("H Pérdida de foco REAL (clics del ratón del sistema en la ventana de Chromium mientras escribe): nunca un campo "
-         "incompleto en silencio", bool(hwnd) and not silencioso and (st == 200 or det is not None),
+         "incompleto en silencio", bool(hwnd) and sum(clics) > 0 and not silencioso and (st == 200 or det is not None),
          ventana=bool(hwnd), clics=len(clics), clics_en_la_ventana=sum(clics), status=st, verificado=r.get("verificado"), envio_permitido=r.get("envio_permitido"),
          motivo=(r.get("motivo") or (det or {}).get("mensaje") or "")[:200], campos=campos)
     if st == 200 and r.get("envio_permitido"):
