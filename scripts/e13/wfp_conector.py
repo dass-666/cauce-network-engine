@@ -87,6 +87,9 @@ LAYER_V6 = GUID.de("4a72393b-319f-44bc-84c3-ba54dcb3b6b4")   # FWPM_LAYER_ALE_AU
 COND_USER = GUID.de("af043a0a-b34d-4f86-979c-c90371af6e66")  # FWPM_CONDITION_ALE_USER_ID
 COND_FLAGS = GUID.de("632ce23b-5167-435c-86d7-e903684aa80c")  # FWPM_CONDITION_FLAGS
 COND_RPORT = GUID.de("c35a604d-d22b-4e1a-91b4-68f674ee674b")  # FWPM_CONDITION_IP_REMOTE_PORT
+COND_LPORT = GUID.de("0c1ba1af-5765-453f-af22-a8f791ac775b")  # FWPM_CONDITION_IP_LOCAL_PORT
+LISTEN_V4 = GUID.de("88bb5dad-76d7-4227-9c71-df0a3ed7be7e")   # FWPM_LAYER_ALE_AUTH_LISTEN_V4
+LISTEN_V6 = GUID.de("7ac9de24-17dd-4814-b4bd-a9fbc95a321b")   # FWPM_LAYER_ALE_AUTH_LISTEN_V6
 SUB = GUID.de("6c2c7a1e-0c8e-4c39-9a7b-4f1c2a13e130")
 FWP_UINT8, FWP_UINT16, FWP_UINT32, FWP_SD = 1, 2, 3, 14
 MATCH_EQUAL, MATCH_FLAGS_ALL, MATCH_RANGE = 0, 6, 5
@@ -134,7 +137,8 @@ def _ok(r, que):
 
 
 ESTADO = __import__("pathlib").Path(__file__).with_name("wfp_conector_estado.json")
-DINAMICO = (49152, 65535)          # puertos efímeros de Windows: los usa la propia cuenta (socketpair de asyncio, etc.)
+RESERVADO = (9400, 9499)           # E13 v2: rango propio de la cuenta (socketpair, ver cauce_socketpair.py); nadie más escucha
+NOMBRES_V2 = ["bloquear", "permitir_reservado", "escucha_bloquear_reservado", "escucha_permitir_reservado"]
 
 
 class RANGE(ctypes.Structure):
@@ -165,28 +169,32 @@ def quitar(h):
     import json as _j
     extra = _j.loads(ESTADO.read_text("utf-8")).get("nombres", []) if ESTADO.exists() else []
     for capa in ("v4", "v6"):
-        for nombre in ["bloquear", "permitir_dinamico"] + [f"permitir_{p}" for p in PUERTOS] + extra:
+        for nombre in NOMBRES_V2 + ["permitir_dinamico"] + [f"permitir_{p}" for p in PUERTOS] + extra:
             k = clave_filtro(capa, nombre)
             fwp.FwpmFilterDeleteByKey0(h, ctypes.byref(k))
     fwp.FwpmSubLayerDeleteByKey0(h, ctypes.byref(SUB))
 
 
 def instalar(h):
+    """E13 v2: DENEGAR POR DEFECTO todo el loopback de la cuenta, sin instantáneas. Solo se permiten:
+       - conectar a 9370 (portal propio), 9380 (Network Engine), 9399 (proxy de salida);
+       - conectar a 9400–9499, el rango reservado donde SOLO la cuenta puede escuchar (sus propios socketpair).
+    Un servicio nuevo, abra el puerto que abra (efímero o fijo, IPv4 o IPv6), queda fuera de su alcance."""
     sd = sd_de_la_cuenta()
-    ajenos = ajenos_en_rango_dinamico()
     _ok(fwp.FwpmTransactionBegin0(h, 0), "TransactionBegin")
     try:
         quitar(h)
-        sl = SUBLAYER(SUB, DISPLAY("Cauce: cuenta del conector", "loopback solo a portal, NE y proxy"), PERSISTENT, None, BLOB(0, None), 0x8000)
+        sl = SUBLAYER(SUB, DISPLAY("Cauce: cuenta del conector", "loopback denegado por defecto"), PERSISTENT, None, BLOB(0, None), 0x8000)
         _ok(fwp.FwpmSubLayerAdd0(h, ctypes.byref(sl), None), "SubLayerAdd")
-        for capa, layer in (("v4", LAYER_V4), ("v6", LAYER_V6)):
-            def filtro(nombre, accion, peso, conds):
+        vivos = []
+        for capa, layer, escucha in (("v4", LAYER_V4, LISTEN_V4), ("v6", LAYER_V6, LISTEN_V6)):
+            def filtro(nombre, capa_guid, accion, peso, conds):
                 arr = (CONDITION * len(conds))(*conds)
                 f = FILTER()
                 f.filterKey = clave_filtro(capa, nombre)
                 f.displayData = DISPLAY(f"Cauce conector {capa} {nombre}", None)
                 f.flags = PERSISTENT
-                f.layerKey = layer
+                f.layerKey = capa_guid
                 f.subLayerKey = SUB
                 f.weight = VALUE(FWP_UINT8, _VAL(uint8=peso))
                 f.numFilterConditions = len(conds)
@@ -196,22 +204,39 @@ def instalar(h):
                 _ok(fwp.FwpmFilterAdd0(h, ctypes.byref(f), None, ctypes.byref(fid)), f"FilterAdd {capa} {nombre}")
             usuario = CONDITION(COND_USER, MATCH_EQUAL, VALUE(FWP_SD, _VAL(blob=ctypes.pointer(sd))))
             loop = CONDITION(COND_FLAGS, MATCH_FLAGS_ALL, VALUE(FWP_UINT32, _VAL(uint32=IS_LOOPBACK)))
-            filtro("bloquear", ACTION_BLOCK, 1, [usuario, loop])
+            rango = RANGE(VALUE(FWP_UINT16, _VAL(uint16=RESERVADO[0])), VALUE(FWP_UINT16, _VAL(uint16=RESERVADO[1])))
+            vivos.append(rango)
+            rptr = ctypes.cast(ctypes.pointer(rango), ctypes.c_void_p).value
+            filtro("bloquear", layer, ACTION_BLOCK, 1, [usuario, loop])
             for p in PUERTOS:
-                filtro(f"permitir_{p}", ACTION_PERMIT, 10, [usuario, loop, CONDITION(COND_RPORT, MATCH_EQUAL, VALUE(FWP_UINT16, _VAL(uint16=p)))])
-            rango = RANGE(VALUE(FWP_UINT16, _VAL(uint16=DINAMICO[0])), VALUE(FWP_UINT16, _VAL(uint16=DINAMICO[1])))
-            filtro("permitir_dinamico", ACTION_PERMIT, 5,
-                   [usuario, loop, CONDITION(COND_RPORT, MATCH_RANGE, VALUE(FWP_RANGE, _VAL(ptr=ctypes.cast(ctypes.pointer(rango), ctypes.c_void_p).value)))])
-            for p in ajenos:
-                filtro(f"bloquear_dinamico_{p}", ACTION_BLOCK, 8,
+                filtro(f"permitir_{p}", layer, ACTION_PERMIT, 10,
                        [usuario, loop, CONDITION(COND_RPORT, MATCH_EQUAL, VALUE(FWP_UINT16, _VAL(uint16=p)))])
+            filtro("permitir_reservado", layer, ACTION_PERMIT, 10,
+                   [usuario, loop, CONDITION(COND_RPORT, MATCH_RANGE, VALUE(FWP_RANGE, _VAL(ptr=rptr)))])
+            # en el rango reservado solo escucha la cuenta: ningún otro programa puede ponerse ahí para que ella lo alcance
+            filtro("escucha_bloquear_reservado", escucha, ACTION_BLOCK, 1,
+                   [CONDITION(COND_LPORT, MATCH_RANGE, VALUE(FWP_RANGE, _VAL(ptr=rptr)))])
+            filtro("escucha_permitir_reservado", escucha, ACTION_PERMIT, 10,
+                   [usuario, CONDITION(COND_LPORT, MATCH_RANGE, VALUE(FWP_RANGE, _VAL(ptr=rptr)))])
         _ok(fwp.FwpmTransactionCommit0(h), "TransactionCommit")
-        import json as _j
-        ESTADO.write_text(_j.dumps({"nombres": [f"bloquear_dinamico_{p}" for p in ajenos], "ajenos": ajenos}), "utf-8")
-        print(f"Puertos efímeros de otras cuentas bloqueados: {ajenos}")
+        if ESTADO.exists():
+            ESTADO.unlink()
     except Exception:
         fwp.FwpmTransactionAbort0(h)
         raise
+
+
+def comprobar_persistencia(h) -> dict:
+    """Lee los filtros instalados y comprueba que estén marcados como PERSISTENTES (sobreviven al reinicio)."""
+    out = {}
+    for capa in ("v4", "v6"):
+        for nombre in NOMBRES_V2 + [f"permitir_{p}" for p in PUERTOS]:
+            pf = ctypes.POINTER(FILTER)()
+            r = fwp.FwpmFilterGetByKey0(h, ctypes.byref(clave_filtro(capa, nombre)), ctypes.byref(pf))
+            out[f"{capa}:{nombre}"] = bool(r == 0 and pf and pf.contents.flags & PERSISTENT)
+            if r == 0:
+                fwp.FwpmFreeMemory0(ctypes.byref(pf))
+    return out
 
 
 def main():
@@ -220,16 +245,17 @@ def main():
     try:
         if orden == "instalar":
             instalar(h)
-            print(f"Filtros WFP instalados para {CUENTA}: loopback bloqueado salvo {', '.join(map(str, PUERTOS))}.")
+            print(f"Filtros WFP instalados para {CUENTA}: loopback DENEGADO por defecto salvo {', '.join(map(str, PUERTOS))} "
+                  f"y su rango propio {RESERVADO[0]}-{RESERVADO[1]}.")
         elif orden == "quitar":
             _ok(fwp.FwpmTransactionBegin0(h, 0), "TransactionBegin")
             quitar(h)
             _ok(fwp.FwpmTransactionCommit0(h), "TransactionCommit")
             print("Filtros WFP de Cauce retirados.")
         else:
-            f = ctypes.c_void_p()
-            r = fwp.FwpmFilterGetByKey0(h, ctypes.byref(clave_filtro("v4", "bloquear")), ctypes.byref(f))
-            print("instalados" if r == 0 else "no instalados")
+            import json as _j
+            p = comprobar_persistencia(h)
+            print(_j.dumps({"instalados_y_persistentes": all(p.values()), "filtros": p}))
     finally:
         fwp.FwpmEngineClose0(h)
 
