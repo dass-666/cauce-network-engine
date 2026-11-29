@@ -6,7 +6,7 @@
   },
   "monitor": {
     "repo": "dass-666/cauce-monitor-engine",
-    "commit": "fa69a4b8739d1358d8bc13a01800d1d3751112d2",
+    "commit": "3effcd09647cace49ae14a4bc51e5c9c721f555e",
     "rama": "claude/project-thread-91e9y6",
     "version": "2.2.2-dev",
     "_nota": "1ffbb47 (PR #19) + fa69a4b: preparar un expediente en el puesto Forms del laboratorio desde su ficha, sin archivos JSON (solo laboratorio, puesto local, consentimiento vigente, solo los datos del perfil)."
