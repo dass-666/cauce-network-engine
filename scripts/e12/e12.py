@@ -361,6 +361,38 @@ def autorizar_dominio() -> int:
     return 0
 
 
+def _evaluacion(inf: dict, sal: Path) -> None:
+    """Punto 5 de E12: para cada campo, si Forms lo puede rellenar ya, si necesita que una persona configure la
+    correspondencia o si lo tiene que hacer siempre una persona. Solo reordena lo que dice el analizador de Forms."""
+    solo_persona = ("contraseña", "archivo", "captcha", "uso humano", "intervención humana")
+    grupos: dict = {"Compatibles con Forms (se rellenan solos)": [], "Necesitan configuración (elige el dato en la interfaz)": [],
+                    "Requieren a una persona siempre": [], "Ignorados (ocultos, deshabilitados o técnicos)": []}
+    for c in inf.get("campos") or []:
+        nombre = f"{c.get('etiqueta') or c.get('name') or c.get('selector')} [{c.get('categoria')}]" + (" *obligatorio" if c.get("obligatorio") else "")
+        d, motivo = c.get("decision"), str(c.get("motivo") or "")
+        if d == "automatico":
+            grupos["Compatibles con Forms (se rellenan solos)"].append(nombre)
+        elif d == "ignorado":
+            grupos["Ignorados (ocultos, deshabilitados o técnicos)"].append(nombre)
+        elif d == "humano" and any(x in motivo.lower() for x in solo_persona):
+            grupos["Requieren a una persona siempre"].append(f"{nombre}: {motivo}")
+        else:
+            grupos["Necesitan configuración (elige el dato en la interfaz)"].append(f"{nombre}: {motivo}")
+    lineas = [f"# Evaluación de {inf.get('url')}", "", f"Solo lectura: {inf.get('solo_lectura')} · envío realizado: {inf.get('envio_realizado')}", ""]
+    for av in inf.get("advertencias") or []:
+        lineas.append(f"- Aviso: {av}")
+    for f in inf.get("formularios") or []:
+        lineas.append(f"- Formulario «{f.get('clave')}»: {f.get('n_campos')} campos, botones de envío: {', '.join(f.get('botones_envio') or []) or 'ninguno'}")
+    E.decir("")
+    for titulo, campos in grupos.items():
+        E.decir(f"  {titulo}: {len(campos)}")
+        lineas += ["", f"## {titulo} ({len(campos)})", ""] + [f"- {x}" for x in campos]
+        for x in campos:
+            E.decir(f"    - {x}")
+    (sal / "evaluacion.md").write_text("\n".join(lineas) + "\n", "utf-8")
+    E.decir(f"  Evaluación guardada en {sal / 'evaluacion.md'}")
+
+
 def analizar(url: str | None = None, abrir: bool = True) -> int:
     """Análisis de SOLO LECTURA de una página autorizada con el analizador de Forms (sondeo pasivo: sin clics, sin
     teclas, sin envíos, sin iniciar sesión, sin CAPTCHA). No necesita los motores en marcha."""
@@ -404,7 +436,8 @@ def analizar(url: str | None = None, abrir: bool = True) -> int:
         return 1
     inf = json.loads((sal / "informe.json").read_text("utf-8"))
     E.decir(f"  Solo lectura: {inf.get('solo_lectura')} · envío realizado: {inf.get('envio_realizado')} · "
-            f"exige persona (CAPTCHA o similar): {bool(inf.get('bloqueo_humano'))}")
+            f"exige persona (CAPTCHA o similar): {bool((inf.get('bloqueo_humano') or {}).get('blocked'))}")
+    _evaluacion(inf, sal)
     if abrir and (sal / "vista_previa.html").exists():
         import webbrowser
         webbrowser.open((sal / "vista_previa.html").as_uri())
@@ -427,6 +460,9 @@ def main(argv=None) -> int:
         return analizar(resto[0] if resto else None, "--no-abrir" not in argv)
     if argv and argv[0] == "autorizar-dominio":
         return autorizar_dominio()
+    if argv and argv[0] == "tunel":
+        import continuidad_tunel
+        return continuidad_tunel.main(argv[1:])
     if argv and argv[0] == "detener":
         E.decir(detener_portal())
     return E.main(argv)
