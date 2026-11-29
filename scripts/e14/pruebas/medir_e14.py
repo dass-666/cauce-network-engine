@@ -123,7 +123,7 @@ reposo = dict(muestras[-1]) if muestras else {}
 tiempos = {"alta_monitor_s": [], "preparar_s": [], "enviar_s": [], "conciliar_s": [], "total_expediente_s": []}
 fallos = []
 rnd = random.Random(int(time.time()))
-base = int(time.strftime("%d%H%M")) * 1000
+base = int(time.strftime("%H%M%S")) * 100     # el campo «expediente» del portal propio admite 12 caracteres
 for i in range(1, N + 1):
     t0 = time.time()
     try:
