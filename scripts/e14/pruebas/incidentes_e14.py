@@ -190,7 +190,10 @@ if quiere("I3"):
     ops2 = S.operaciones(e)
     sola = est == ["confirmada"]          # Forms pudo comprobar el acuse él mismo (portal con acuse verificable)
     anotar("I3", "El portal recibe la operación, pero la respuesta no llega", [
-        ("el envío salió una vez", listo and p1 == p0 + 1, {"posts": [p0, p1]}),
+        # Chromium puede retransmitir él solo una petición cuya conexión se cortó (no es un reenvío de Forms): por eso el
+        # envío automático solo se admite en portales idempotentes. Aquí la segunda llega con la MISMA ficha y no cuenta.
+        ("el envío se ordenó una vez; si Chromium retransmitió, fue con la misma ficha y el portal no la contó de nuevo",
+         listo and p1 - p0 in (1, 2) and S.veces_en_el_portal(e) == 1, {"posts": [p0, p1], "registradas": S.veces_en_el_portal(e)}),
         ("Forms no la confirma a ciegas: o queda incierta, o la confirma SOLO tras leer el acuse del portal (con folio)",
          est == ["incierta"] or (sola and bool(ops2[0].get("folio")) and ops2[0].get("verificable") is True),
          {"estados": est, "folio": bool(ops2 and ops2[0].get("folio")), "verificable": ops2 and ops2[0].get("verificable")}),
@@ -218,14 +221,20 @@ if quiere("I3B"):
     stc, c = S.conciliar(e)
     listo2, det2 = preparar_listo(e)
     st2, r2 = S.enviar(30)
+    veces = S.veces_en_el_portal(e)
+    # Dos finales correctos: (a) nada llegó → incierta, «no consta» no desbloquea, repetir bloqueado; (b) Chromium
+    # retransmitió por su cuenta y esa segunda petición sí llegó y se respondió → confirmada con folio, UNA recepción.
+    final_a = est == ["incierta"] and veces == 0 and est2 == ["incierta"] and (ver[1] or {}).get("cambio") is False         and c.get("veredicto") == "POR_REVISAR"
+    final_b = est == ["confirmada"] and veces == 1 and c.get("veredicto") == "RECIBIDO"
     anotar("I3b", "La petición NO llega al portal (corte antes de registrar)", [
-        ("una sola petición salió y Forms la deja incierta", listo and p1 == p0 + 1 and est == ["incierta"], {"posts": [p0, p1], "estados": est}),
-        ("comprobar el acuse: «no consta» NO desbloquea ni crea otra operación", ver[0] == 200 and (ver[1] or {}).get("cambio") is False and est2 == ["incierta"],
-         {"motivo": (ver[1] or {}).get("motivo"), "estados": est2}),
-        ("Monitor concilia: POR_REVISAR (decide una persona en Forms)", stc == 200 and c.get("veredicto") == "POR_REVISAR", (stc, (c or {}).get("veredicto"))),
-        ("repetir el envío sigue BLOQUEADO; el portal no la tiene", st2 in (403, 409) and S.veces_en_el_portal(e) == 0 and S.posts_al_portal() == p1,
+        ("la petición se cortó antes de registrarse", listo and p1 - p0 in (1, 2), {"posts": [p0, p1], "estados": est}),
+        ("final coherente: incierta sin recepción («no consta» no desbloquea), o confirmada con UNA recepción si Chromium retransmitió",
+         stc == 200 and (final_a or final_b), {"estados": est, "tras_verificar": est2, "motivo": (ver[1] or {}).get("motivo"),
+                                               "veredicto": (c or {}).get("veredicto"), "en_el_portal": veces}),
+        ("repetir el envío sigue BLOQUEADO y el portal nunca la tiene dos veces", st2 in (403, 409) and S.veces_en_el_portal(e) == veces <= 1,
          {"enviar": st2, "en_el_portal": S.veces_en_el_portal(e)}),
-    ], nota="Queda incierta a propósito: resolverla (darla por no enviada y repetirla) es una decisión de la persona en Forms.")
+    ], nota="Si queda incierta es a propósito: resolverla (darla por no enviada y repetirla) es una decisión de la persona en Forms. "
+            "La retransmisión de Chromium es el riesgo ya documentado que impide el envío automático en portales sin idempotencia.")
 
 # ------------------------------------------------------------------------------------------- I4
 if quiere("I4"):
