@@ -13,10 +13,10 @@
   },
   "forms": {
     "repo": "dass-666/CAUCE-UNIVERSAL-CONEXION",
-    "commit": "b12db12b727d50b76443b39208224c112c97d017",
+    "commit": "d8ebaf15205f508319f2ad944e651b8e05580cb6",
     "rama": "claude/project-thread-m2hmgq",
     "version": "0.2.0rc2",
-    "_nota": "Forms E13 (PR #8, borrador): 3f178d7 + b12db12 (temporales y Chromium en su carpeta y borrados tras un cierre inesperado, testigo de sesión: la API no devuelve valores sin él, sin fugas entre expedientes, comprobar-cuenta, referencia de cada operación como HMAC consultable por expediente). Contrato sin cambios."
+    "_nota": "Forms E13 (PR #8, borrador): 3f178d7 + b12db12 (temporales y Chromium en su carpeta y borrados tras un cierre inesperado, testigo de sesión: la API no devuelve valores sin él, sin fugas entre expedientes, comprobar-cuenta, referencia de cada operación como HMAC consultable por expediente). d8ebaf1: mismas fuentes que b12db12, solo pruebas portables a Windows. Contrato sin cambios."
   },
   "puertos": {
     "monitor": 8100,
