@@ -634,7 +634,9 @@ class Lab:
                                 "MONITOREO_NETWORK_TOKEN_FILE": str(token), "MONITOREO_NETWORK_DIR": str(self.ne),
                                 "MONITOREO_NETWORK_PUERTO": str(self.p["network_engine"]),
                                 # la pantalla Red de Monitor resume la última validación integral (solo cifras)
-                                "MONITOREO_RESULTADOS_VALIDACION": str(self.d / "informes")})
+                                "MONITOREO_RESULTADOS_VALIDACION": str(self.d / "informes"),
+                                # E12: la ficha del expediente puede preparar el formulario en el puesto Forms LOCAL
+                                "MONITOREO_FORMS_PUESTO_URL": f"http://127.0.0.1:{self.p['forms']}"})
         revisiones = self.datos("monitor-revisiones.token")
         if revisiones.exists():               # E8b: solo laboratorio; sin el archivo, el centro de revisiones solo muestra
             env_m["MONITOREO_NETWORK_REVISIONES_TOKEN_FILE"] = str(revisiones)

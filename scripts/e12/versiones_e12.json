@@ -6,10 +6,10 @@
   },
   "monitor": {
     "repo": "dass-666/cauce-monitor-engine",
-    "commit": "1ffbb47cad6c0a157f1432264b9996cf9d2690c0",
-    "rama": "claude/project-thread-nd92gq",
+    "commit": "fa69a4b8739d1358d8bc13a01800d1d3751112d2",
+    "rama": "claude/project-thread-91e9y6",
     "version": "2.2.2-dev",
-    "_nota": "PR #19 (borrador). 1ffbb47 = producto 14bfaac (RC3 7b92446 + S5) + solo la corrección de la prueba scripts/resistencia_v20.py."
+    "_nota": "1ffbb47 (PR #19) + fa69a4b: preparar un expediente en el puesto Forms del laboratorio desde su ficha, sin archivos JSON (solo laboratorio, puesto local, consentimiento vigente, solo los datos del perfil)."
   },
   "forms": {
     "repo": "dass-666/CAUCE-UNIVERSAL-CONEXION",
