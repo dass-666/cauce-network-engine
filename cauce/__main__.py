@@ -104,7 +104,10 @@ def _serve(cfg: dict, mode: str, open_browser: bool) -> int:
     log.info("Cauce %s en modo %s. API: http://127.0.0.1:%s/api/v1  Registro: %s", __version__, mode, api.port, log_path)
     if mode == "simulated":
         log.info("SIMULACIÓN: las conexiones son ficticias; no es una prueba de hardware.")
-    print(f"Panel: {url}\n(Ctrl+C o 'cauce stop' para cerrar)", flush=True)
+    # La salida de este proceso suele ir a un archivo de registro: el token de administrador NO se imprime (revisión de
+    # seguridad E14: quedaba en claro junto al api.token cifrado). El panel se abre con «cauce panel».
+    print(f"Panel: http://127.0.0.1:{api.port}/ (ábrelo con «cauce panel»; la dirección con credencial no se imprime)\n"
+          "(Ctrl+C o 'cauce stop' para cerrar)", flush=True)
     if open_browser:
         webbrowser.open(url)
     try:
