@@ -63,11 +63,15 @@ with sync_playwright() as pw:
     fo.check("#perfil-reemplazar")
     fo.click("#btn-perfil-importar")
     fo.wait_for_selector("#perfil-detalle:not([hidden])", timeout=30000)
+    fo.wait_for_function("() => !/^aprobado/i.test((document.querySelector('#perfil-estado')||{}).textContent||'')", timeout=30000)
     fo.fill("#perfil-revisor", "rev_recorrido_e14")
     fo.fill("#perfil-confirmar", "asistente_lab")
     fo.click("#btn-perfil-aprobar")
-    fo.wait_for_timeout(1500)
-    est = [p for p in S.http("GET", K.F + "/api/perfiles-formulario")[1] if p.get("archivo") == "asistente_lab"]
+    for _ in range(40):
+        est = [p for p in S.http("GET", K.F + "/api/perfiles-formulario")[1] if p.get("archivo") == "asistente_lab"]
+        if est and est[0]["estado"] == "aprobado":
+            break
+        fo.wait_for_timeout(500)
     paso("1 Forms: perfil del asistente de 3 etapas aprobado desde la interfaz", est and est[0]["estado"] == "aprobado",
          estado=est[0]["estado"] if est else None)
     fo.select_option("#modalidad-sel", "supervisada")
