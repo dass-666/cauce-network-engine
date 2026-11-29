@@ -13,10 +13,10 @@
   },
   "forms": {
     "repo": "dass-666/CAUCE-UNIVERSAL-CONEXION",
-    "commit": "dae966f0b8518dab1e0f806d3ab5f78e272b14af",
+    "commit": "3f178d7c021f33b995e5aee574e394547d4b920a",
     "rama": "claude/project-thread-m2hmgq",
     "version": "0.2.0rc2",
-    "_nota": "Forms E12 (PR #8, borrador): c3a1acd (perfiles en la interfaz, modalidades, etapas) + dae966f (aprobación con huella de todas las correspondencias, sin ids repetidos, reintentos por foco en el informe). Contrato con Monitor y NE sin cambios."
+    "_nota": "Forms E12 (PR #8, borrador): c3a1acd (perfiles en la interfaz, modalidades, etapas) + dae966f (aprobación con huella de todas las correspondencias, sin ids repetidos, reintentos por foco en el informe) + 3f178d7 (la lista de perfiles se carga al abrir la página). Contrato con Monitor y NE sin cambios."
   },
   "puertos": {
     "monitor": 8100,
