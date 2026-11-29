@@ -66,7 +66,7 @@ class Panel:
         self.botones = {}
         for nombre, texto, fn in (("iniciar", "Iniciar Cauce", self.iniciar), ("detener", "Detener todo", self.detener),
                                   ("abrir", "Abrir Cauce", self.abrir), ("clave", "Copiar contraseña", self.clave),
-                                  ("diag", "Diagnóstico", self.diagnostico), ("resp", "Respaldar datos", self.respaldar)):
+                                  ("diag", "Diagnóstico", self.diagnostico), ("resp", "Respaldar datos", self.respaldar), ("fis", "Prueba física", self.fisica)):
             b = ttk.Button(bot, text=texto, command=fn)
             b.pack(side="left", padx=(0, 6), pady=6)
             self.botones[nombre] = b
@@ -208,6 +208,13 @@ class Panel:
 
     def diagnostico(self) -> None:
         self.en_segundo_plano("Diagnóstico del equipo y de la instalación", "diagnostico")
+
+    def fisica(self) -> None:
+        """Abre la prueba física de multiconexión en su propia ventana: es interactiva (pide desconectar y reconectar)."""
+        import subprocess as sp
+        sp.Popen(["cmd.exe", "/c", "start", "Cauce E14 · prueba física", "cmd", "/k", str(AQUI / "FISICA_MONITOR_E14.cmd")], cwd=str(AQUI))
+        self.escribir("Se abrió la prueba física (Monitor ante un corte real) en otra ventana. Hazla frente al equipo: "
+                      "Samsung por USB con «Módem USB» y Wi‑Fi encendido. Para F6/F7: REPETIR_F6_E14.cmd.")
 
     def respaldar(self) -> None:
         self.en_segundo_plano("Respaldo de los datos (con todo detenido)", "respaldar")

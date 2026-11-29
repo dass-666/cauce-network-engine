@@ -319,7 +319,11 @@ def diagnostico() -> int:
         tmp = Path(os.environ.get("TEMP") or "")
         if tmp and _acl_abierta(tmp):
             p("AVISO", "Carpeta temporal del usuario", f"{tmp} admite escritura de otras cuentas («Todos»). Cauce no "
-              "instala código ahí y la prueba de aislamiento lo detecta, pero conviene restringirla")
+              "instala código ahí y la prueba de aislamiento lo detecta. Propuesta sin aplicar: PERMISOS_PROPUESTA.ps1 -Temp")
+        coin = Path(r"C:\cauce-coincidencia")
+        if _acl_abierta(coin) or _acl_abierta(coin / "monitor" / "data"):
+            p("AVISO", r"Permisos de C:\cauce-coincidencia","«Usuarios autentificados» pueden modificarla (instalación operativa, "
+              "fuera de E14). Propuesta sin aplicar: PERMISOS_PROPUESTA.ps1 -Coincidencia (administrador, con tu autorización)")
         if _acl_abierta(lab) or _acl_abierta(lab / "datos"):
             p("ERROR", "Permisos de la instalación", f"{lab} admite escritura de otras cuentas")
         elif lab.exists():
