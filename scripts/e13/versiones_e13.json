@@ -6,10 +6,10 @@
   },
   "monitor": {
     "repo": "dass-666/cauce-monitor-engine",
-    "commit": "e7794beb70c673f0f956a489ddfa643ebe818b51",
+    "commit": "f9c62b719e4e112f5a077b8b3b4cfa0219681055",
     "rama": "claude/project-thread-91e9y6",
     "version": "2.2.2-dev",
-    "_nota": "1ffbb47 (PR #19) + E12 (puesto Forms desde la ficha) + E13 585031: puede_lanzar() con comprobación activa y conciliación del resultado de Forms en el historial."
+    "_nota": "1ffbb47 (PR #19) + E12 (puesto Forms desde la ficha) + E13 585031: puede_lanzar() con comprobación activa y conciliación del resultado de Forms en el historial. + proxy de salida del conector (conector/proxy_salida.py)."
   },
   "forms": {
     "repo": "dass-666/CAUCE-UNIVERSAL-CONEXION",
