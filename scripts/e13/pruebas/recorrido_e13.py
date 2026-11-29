@@ -118,7 +118,13 @@ def clic_en_ventana(hwnd, fx=0.85, fy=0.45):
     """Clic REAL del ratón del sistema en una zona vacía de la página del portal (fuera del formulario). Devuelve si el
     punto pertenecía de verdad a esa ventana (no a otra que la tape)."""
     user32.ShowWindow(hwnd, 9)                # SW_RESTORE
+    # Windows solo deja pasar al frente una ventana si el proceso que lo pide acaba de recibir entrada: una pulsación
+    # de Alt (sin efecto en la página) desbloquea SetForegroundWindow.
+    user32.keybd_event(0x12, 0, 0, 0)
+    user32.keybd_event(0x12, 0, 2, 0)
+    user32.BringWindowToTop(hwnd)
     user32.SetForegroundWindow(hwnd)
+    time.sleep(0.05)
     r = wintypes.RECT()
     user32.GetWindowRect(hwnd, ctypes.byref(r))
     x, y = int(r.left + (r.right - r.left) * fx), int(r.top + (r.bottom - r.top) * fy)
@@ -274,8 +280,11 @@ with sync_playwright() as pw:
     t0 = time.time()
     while th.is_alive() and time.time() - t0 < 60:
         time.sleep(0.15)
-        if time.time() - t0 > 0.8 and hwnd and len(clics) < 80:
-            clics.append(clic_en_ventana(hwnd))
+        # Forms E13 abre un contexto (y una ventana) NUEVO por expediente: se busca la ventana en cada clic
+        actual = ventana_portal()
+        if time.time() - t0 > 0.8 and actual and len(clics) < 80:
+            hwnd = actual
+            clics.append(clic_en_ventana(actual))
     th.join(150)
     st, r = res.get("r", (None, None))
     r = r or {}
