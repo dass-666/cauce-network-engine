@@ -13,10 +13,10 @@
   },
   "forms": {
     "repo": "dass-666/CAUCE-UNIVERSAL-CONEXION",
-    "commit": "251cb9f4fd7044b18bebb974cc3963cd709c5173",
+    "commit": "1b1cb53f31c315187625850c2e7b8a55b7a53eec",
     "rama": "claude/project-thread-m2hmgq",
     "version": "0.2.0rc2",
-    "_nota": "Forms E13 (PR #8, borrador): 3f178d7 + b12db12 (temporales y Chromium en su carpeta y borrados tras un cierre inesperado, testigo de sesión: la API no devuelve valores sin él, sin fugas entre expedientes, comprobar-cuenta, referencia de cada operación como HMAC consultable por expediente). 251cb9f: la carpeta temporal de Python queda fijada a la del proceso (al cerrar un navegador ya no apunta a una carpeta borrada); pruebas portables a Windows. Contrato sin cambios."
+    "_nota": "Forms E13 (PR #8, borrador): 3f178d7 + b12db12 (temporales y Chromium en su carpeta y borrados tras un cierre inesperado, testigo de sesión: la API no devuelve valores sin él, sin fugas entre expedientes, comprobar-cuenta, referencia de cada operación como HMAC consultable por expediente). 251cb9f: la carpeta temporal de Python queda fijada a la del proceso (al cerrar un navegador ya no apunta a una carpeta borrada); pruebas portables a Windows. Contrato sin cambios. 1b1cb53: comprobar-cuenta toma la identidad del token (GetUserNameW) y el lanzador avisa si no puede restringir CauceForms."
   },
   "puertos": {
     "monitor": 8100,
