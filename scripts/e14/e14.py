@@ -348,18 +348,43 @@ def _datos_puesto() -> Path:
     return PA.raiz() / "trabajo" / "e14"
 
 
+def _puesto_datos(orden: str, archivo: Path) -> dict:
+    """Exporta o importa los datos del puesto aislado COMO la cuenta restringida (ver puesto_datos.py)."""
+    py = E.e10_lab() / "monitor" / ".venv" / ("Scripts" if E.WINDOWS else "bin") / ("python.exe" if E.WINDOWS else "python")
+    r = subprocess.run([str(py), str(AQUI / "puesto_datos.py"), orden, str(archivo)], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", env={**os.environ, "PYTHONIOENCODING": "utf-8"}, timeout=300)
+    try:
+        d = json.loads(r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        d = {"error": (r.stderr or r.stdout)[-300:]}
+    if r.returncode != 0 or "error" in d:
+        raise SystemExit(f"ERROR: datos del puesto aislado ({orden}): {d.get('error')}")
+    return d
+
+
 def respaldar(silencioso: bool = False) -> str:
+    """Respaldo de E14. Con el puesto aislado, sus datos (registro de operaciones de Forms incluido) los empaqueta la
+    propia cuenta restringida: si eso falla, el respaldo falla y lo dice (antes se omitían en silencio)."""
+    aislado = modo_aislado() and _datos_puesto().is_dir()
     z = Path(E.respaldar(silencioso=True))
-    d = _datos_puesto()
-    if d.is_dir():
-        with zipfile.ZipFile(z, "a", zipfile.ZIP_DEFLATED) as zf:
-            for f in sorted(d.rglob("*")):
-                rel = f.relative_to(d).as_posix()
-                if f.is_file() and rel != "ne-session.token" and not rel.startswith("tmp/"):   # la credencial no viaja
-                    zf.write(f, f"{DATOS_PUESTO}/{rel}")
+    det = None
+    if aislado:
+        tmp = z.with_name(z.stem + "-puesto.zip")
+        try:
+            det = _puesto_datos("exportar", tmp)
+            with zipfile.ZipFile(z, "a", zipfile.ZIP_DEFLATED) as zf, zipfile.ZipFile(tmp) as zp:
+                for n in zp.namelist():
+                    zf.writestr(f"{DATOS_PUESTO}/{n}", zp.read(n))
+        except BaseException:
+            for x in (z, z.with_suffix(".zip.sha256")):
+                x.unlink(missing_ok=True)          # sin respaldos a medias que parezcan completos
+            raise
+        finally:
+            tmp.unlink(missing_ok=True)
         z.with_suffix(".zip.sha256").write_text(f"{E._sha(z)}  {z.name}\n", "utf-8")
     if not silencioso:
-        E.decir(f"Respaldo: {z} (+ .sha256). Incluye los datos del puesto aislado. Credenciales solo de laboratorio.")
+        extra = f" Incluye {det['archivos']} archivo(s) del puesto aislado, empaquetados por la cuenta restringida." if det else ""
+        E.decir(f"Respaldo: {z} (+ .sha256).{extra} Credenciales solo de laboratorio.")
     return str(z)
 
 
@@ -369,19 +394,18 @@ def restaurar(zpath: str) -> int:
         return rc
     origen = E.e10_lab() / "datos" / DATOS_PUESTO
     if origen.is_dir():
-        d = _datos_puesto()
-        d.mkdir(parents=True, exist_ok=True)
-        for f in sorted(origen.rglob("*")):
-            if not f.is_file():
-                continue
-            rel = f.relative_to(origen).as_posix()
-            destino = d / rel
-            if rel in NO_RETROCEDEN and destino.exists():
-                continue                    # el registro de operaciones de Forms NUNCA retrocede
-            destino.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(f, destino)
+        tmp = E.e10_lab() / "datos" / "puesto-restaurar.zip"
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
+            for f in sorted(origen.rglob("*")):
+                if f.is_file():
+                    zf.write(f, f.relative_to(origen).as_posix())
+        try:
+            d = _puesto_datos("importar", tmp)      # como la cuenta: su carpeta solo la escribe ella
+        finally:
+            tmp.unlink(missing_ok=True)
         shutil.rmtree(origen, ignore_errors=True)
-        E.decir("Datos del puesto aislado restaurados (el registro de operaciones actual se conserva: no retrocede).")
+        E.decir(f"Datos del puesto aislado restaurados como la cuenta restringida ({d.get('restaurados')} archivo(s); "
+                f"{d.get('conservados')} conservado(s): el registro de operaciones actual no retrocede).")
     return 0
 
 
