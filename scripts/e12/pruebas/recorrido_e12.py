@@ -175,8 +175,19 @@ with sync_playwright() as pw:
     mon.wait_for_timeout(2500)
 
     def preparar_desde_monitor(e, foto_nombre=None):
-        mon.evaluate("(id) => showExpediente(id)", e["id"])
-        mon.wait_for_selector("#btn-forms-preparar", timeout=30000)
+        for intento in range(3):      # recién instalado, el primer arranque de Monitor puede tardar en aceptar la sesión
+            mon.evaluate("(id) => showExpediente(id)", e["id"])
+            try:
+                mon.wait_for_selector("#btn-forms-preparar", timeout=20000)
+                break
+            except Exception:
+                mon.goto(M + "/")
+                mon.wait_for_timeout(1500)
+                if mon.locator("input[name=password]").count():
+                    mon.fill("input[name=username]", "admin")
+                    mon.fill("input[name=password]", clave)
+                    mon.press("input[name=password]", "Enter")
+                    mon.wait_for_timeout(3000)
         mon.select_option("#forms-perfil", "tramite_lab")
         mon.click("#btn-forms-preparar")
         v = texto(mon, "#forms-resultado", lambda t: "verificado" in t or "No se preparó" in t or "⚠" in t or "diferencias" in t, 150)
