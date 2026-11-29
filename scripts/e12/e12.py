@@ -448,6 +448,10 @@ def analizar(url: str | None = None, abrir: bool = True) -> int:
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] == "demo":
+        if "--automatica" in argv:
+            os.environ["CAUCE_LAB_FORMS_AUTOMATICA"] = "1"
+            E.decir("AVISO: se arranca con la modalidad AUTOMÁTICA de Forms DISPONIBLE (no activa). Solo funciona en el "
+                    "portal propio; hay que elegirla en Forms y escribir INICIAR AUTOMATICA en cada lote.")
         return demo("--no-abrir" not in argv)
     if argv and argv[0] == "clave":
         return clave()

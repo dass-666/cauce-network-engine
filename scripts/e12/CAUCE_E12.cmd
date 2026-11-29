@@ -8,6 +8,7 @@ echo   CAUCE (E12) - Network Engine + Monitor + Forms
 echo   Solo laboratorio: portal propio y expedientes ficticios
 echo ==============================================================
 echo   1. ABRIR Cauce (tres motores + portal propio)
+echo   D. ABRIR con la modalidad automatica de Forms DISPONIBLE (solo portal propio)
 echo   2. DETENER todo
 echo   3. Que hay pendiente (revisiones y envios recibidos)
 echo   4. Copiar la contrasena de Monitor al portapapeles
@@ -26,7 +27,7 @@ echo   8. Validacion rapida (unos 5 min)
 echo   9. Respaldar datos (con todo detenido)
 echo   0. Salir
 echo.
-choice /c 1234567890ABC /n /m "Elige una opcion: "
+choice /c 1234567890ABCD /n /m "Elige una opcion: "
 set "O=%ERRORLEVEL%"
 if "%O%"=="10" exit /b 0
 set "CAUCE_E12_MENU=1"
@@ -42,6 +43,7 @@ if "%O%"=="9" call RESPALDAR_E12.cmd
 if "%O%"=="11" call ANALIZAR_E12.cmd
 if "%O%"=="12" call AUTORIZAR_DOMINIO_E12.cmd
 if "%O%"=="13" call TUNEL_E12.cmd
+if "%O%"=="14" call DEMO_E12.cmd --automatica
 set "CAUCE_E12_MENU="
 echo.
 pause

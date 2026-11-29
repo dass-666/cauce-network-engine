@@ -652,6 +652,12 @@ class Lab:
         # de la demostración buscaba el navegador en la carpeta global del usuario y no podía rellenar.
         if self.navegadores.exists():
             env_f["PLAYWRIGHT_BROWSERS_PATH"] = str(self.navegadores)
+        # E12: los perfiles de formulario aprobados viven con los DATOS del laboratorio (sobreviven a reinstalar).
+        env_f["CAUCE_FORMULARIOS_DIR"] = str(self.datos("forms", "formularios", "x").parent)
+        # E12: la modalidad automática de Forms sigue APAGADA salvo que quien arranca lo pida expresamente; aun así
+        # Forms solo la admite en el portal propio idempotente y tras escribir la frase de cada lote.
+        if os.environ.get("CAUCE_LAB_FORMS_AUTOMATICA") == "1":
+            env_f["CAUCE_FORMS_AUTOMATICA"] = "1"
         # Solo pruebas automáticas (nube o CI sin pantalla): navegador fijo y sin ventana.
         if os.environ.get("CAUCE_LAB_BROWSER_PATH"):
             env_f["CAUCE_BROWSER_PATH"] = os.environ["CAUCE_LAB_BROWSER_PATH"]
