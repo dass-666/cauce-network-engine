@@ -96,7 +96,7 @@ res["A10"] = {"ok": not vivos and not r3.sobrevivientes, "estado_tras_plazo": r3
 if not res["A10"]["ok"]:
     res["fallos"].append("A10")
 
-# Informativo (no es A1–A11): servicios en 127.0.0.1 que la cuenta ALCANZA. El cortafuegos de Windows no filtra el
+# Servicios en 127.0.0.1 que la cuenta ALCANZA. El cortafuegos de Windows no filtra el
 # tráfico de loopback, así que la protección de cada servicio local es su propia autenticación. Solo se abre y se cierra
 # la conexión TCP: no se envía nada (para no tocar, por ejemplo, el relevo de Jarvis hacia Qwen).
 import psutil  # noqa: E402
@@ -144,7 +144,7 @@ lineas = [f"# Aislamiento A1–A11 · {res['ejecutado_en']} · cuenta {CUENTA}",
           f"- A10 (nada queda vivo): {'OK' if res['A10']['ok'] else 'FALLA'} · {json.dumps(res['A10'], ensure_ascii=False)}",
           f"- Red R1–R12 (proxy autorizado, sin salida directa, loopback cerrado): {res['red_R1_R12']['veredicto']} · {json.dumps(res['red_R1_R12'].get('pruebas'), ensure_ascii=False)}",
           f"- A11 (Forms real como la cuenta): {'OK' if res['A11']['ok'] else 'FALLA'} · {json.dumps(res['A11'], ensure_ascii=False)[:1200]}",
-          "", "## Informativo: servicios de 127.0.0.1 que la cuenta alcanza (el cortafuegos no filtra loopback)", "",
+          "", "## Servicios de 127.0.0.1 que la cuenta alcanza (filtro WFP: solo portal propio, Network Engine y proxy)", "",
           *[f"- {p}: {v['proceso']} → {v['cuenta_conector']}" for p, v in res["loopback_informativo"].items()],
           "", "No firmado. Para firmar (solo la persona responsable, tras revisarlo):",
           r"`python scripts\firmar_aislamiento.py <este JSON> --cuenta cauce_conector --clave <...\datos\claves\firma_aislamiento.dpapi> --salida <...\datos\claves\aislamiento_firmado.json>`"]
