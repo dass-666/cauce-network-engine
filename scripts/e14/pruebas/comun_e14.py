@@ -127,7 +127,7 @@ class Sesion:
 
     def historial(self, e: dict) -> list[str]:
         st, d = self.http("GET", M + f"/api/expedientes/{e['id']}/trazabilidad", t=30)
-        ev = (d or {}).get("eventos") or (d or {}).get("historial") or []
+        ev = (d or {}).get("linea_de_tiempo") or (d or {}).get("eventos") or []
         return [str(x.get("tipo")) for x in ev if isinstance(x, dict)]
 
     # ---------------------------------------------------------------- Forms y portal

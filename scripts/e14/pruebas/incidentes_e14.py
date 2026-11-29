@@ -152,15 +152,22 @@ if quiere("I2"):
     ver = S.http("POST", K.F + f"/api/operaciones/{ops[0]['id']}/verificar", t=40) if ops else (0, None)
     stc3, c3 = S.conciliar(e)
     veces = S.veces_en_el_portal(e)
+    est_ver = ((ver[1] or {}).get("operacion") or {}).get("estado")
     anotar("I2", "Forms se cierra DURANTE el envío", [
         ("había un envío en curso cuando Forms murió", listo and p1 >= p0, {"preparado": det, "posts": [p0, p1]}),
         ("Forms volvió a abrir y RECUERDA la operación (registrada antes del clic)", reab and len(ops) == 1, est),
         ("la operación NO consta como confirmada: queda incierta o interrumpida", bool(est) and est[0] not in ("confirmada",), est),
         ("Monitor concilia: POR_REVISAR (ni recibido ni nuevo)", stc == 200 and c.get("veredicto") == "POR_REVISAR", (stc, (c or {}).get("veredicto"))),
         ("repetir el envío queda BLOQUEADO y el portal no recibe otra petición", st2 in (403, 409) and p2 == p1, {"preparar": det2, "enviar": st2, "posts": [p1, p2]}),
-        ("la persona comprueba el acuse: el portal lo tenía UNA vez; pasa a confirmada sin reenviar", ver[0] == 200 and veces == 1
-         and S.posts_al_portal() == p2, {"verificar": ver[0], "estado": ((ver[1] or {}).get("operacion") or {}).get("estado"), "en_el_portal": veces}),
-        ("Monitor concilia ahora: RECIBIDO con folio", stc3 == 200 and c3.get("veredicto") == "RECIBIDO" and bool(c3.get("folio")), (stc3, (c3 or {}).get("veredicto"))),
+        # Dos finales correctos según lo que el portal llegó a registrar: lo tiene UNA vez → el acuse la confirma;
+        # no lo tiene (o perdió sus fichas porque también se reinició) → sigue incierta para una persona.
+        ("la persona comprueba el acuse, sin reenviar: confirmada si el portal la tiene; si no consta, sigue incierta",
+         ver[0] == 200 and veces <= 1 and S.posts_al_portal() == p2 and
+         ((est_ver == "confirmada" and veces == 1) or est_ver in ("incierta", "interrumpida")),
+         {"verificar": ver[0], "estado": est_ver, "en_el_portal": veces}),
+        ("Monitor concilia de acuerdo: RECIBIDO con folio solo si quedó confirmada; si no, POR_REVISAR",
+         stc3 == 200 and ((est_ver == "confirmada" and c3.get("veredicto") == "RECIBIDO" and bool(c3.get("folio")))
+                          or (est_ver != "confirmada" and c3.get("veredicto") == "POR_REVISAR")), (stc3, (c3 or {}).get("veredicto"))),
     ])
 
 # ------------------------------------------------------------------------------------------- I3 / I3b
