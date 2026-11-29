@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import random
+import shutil
 import subprocess
 import sys
 import time
@@ -183,7 +184,9 @@ class Sesion:
 
 
 def e14(*args, tiempo: float = 600.0) -> tuple[int, str]:
-    r = subprocess.run([sys.executable, str(E14), *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+    # con el Python del sistema, no con el del entorno de un motor (el laboratorio distingue uno de otro)
+    py = os.environ.get("CAUCE_PYTHON") or shutil.which("python") or sys.executable
+    r = subprocess.run([py, str(E14), *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
                        timeout=tiempo, env={**os.environ, "PYTHONIOENCODING": "utf-8", "CAUCE_LAB_SIN_PAUSA": "1"})
     return r.returncode, (r.stdout or "") + (r.stderr or "")
 
