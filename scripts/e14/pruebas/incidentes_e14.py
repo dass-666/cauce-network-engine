@@ -180,13 +180,18 @@ if quiere("I3"):
     ops = S.operaciones(e)
     ver = S.http("POST", K.F + f"/api/operaciones/{ops[0]['id']}/verificar", t=40) if ops else (0, None)
     stc2, c2 = S.conciliar(e)
+    ops2 = S.operaciones(e)
+    sola = est == ["confirmada"]          # Forms pudo comprobar el acuse él mismo (portal con acuse verificable)
     anotar("I3", "El portal recibe la operación, pero la respuesta no llega", [
         ("el envío salió una vez", listo and p1 == p0 + 1, {"posts": [p0, p1]}),
-        ("Forms NO la da por confirmada: incierta", est == ["incierta"], est),
+        ("Forms no la confirma a ciegas: o queda incierta, o la confirma SOLO tras leer el acuse del portal (con folio)",
+         est == ["incierta"] or (sola and bool(ops2[0].get("folio")) and ops2[0].get("verificable") is True),
+         {"estados": est, "folio": bool(ops2 and ops2[0].get("folio")), "verificable": ops2 and ops2[0].get("verificable")}),
         ("no hay reenvío: ni al pedirlo otra vez ni solo, pasados 12 s", st2 in (403, 409) and p2 == p1, {"segundo_enviar": st2, "posts": [p1, p2]}),
-        ("Monitor concilia: POR_REVISAR", stc == 200 and c.get("veredicto") == "POR_REVISAR", (stc, (c or {}).get("veredicto"))),
-        ("comprobar el acuse la confirma con folio, sin enviar nada", ver[0] == 200 and (ver[1] or {}).get("cambio") is True and S.posts_al_portal() == p2,
-         {"verificar": ver[0], "cambio": (ver[1] or {}).get("cambio")}),
+        ("Monitor concilia de acuerdo con Forms (POR_REVISAR si incierta; RECIBIDO si el acuse la confirmó)",
+         stc == 200 and c.get("veredicto") == ("RECIBIDO" if sola else "POR_REVISAR"), (stc, (c or {}).get("veredicto"))),
+        ("comprobar el acuse a mano no envía nada (y confirma la que estaba incierta)", ver[0] == 200 and S.posts_al_portal() == p2
+         and ((ver[1] or {}).get("cambio") is True or sola), {"verificar": ver[0], "cambio": (ver[1] or {}).get("cambio")}),
         ("Monitor concilia: RECIBIDO; el portal la tiene UNA vez", stc2 == 200 and c2.get("veredicto") == "RECIBIDO" and S.veces_en_el_portal(e) == 1,
          {"veredicto": (c2 or {}).get("veredicto"), "en_el_portal": S.veces_en_el_portal(e)}),
     ])
