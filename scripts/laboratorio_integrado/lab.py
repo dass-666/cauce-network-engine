@@ -640,6 +640,16 @@ class Lab:
         revisiones = self.datos("monitor-revisiones.token")
         if revisiones.exists():               # E8b: solo laboratorio; sin el archivo, el centro de revisiones solo muestra
             env_m["MONITOREO_NETWORK_REVISIONES_TOKEN_FILE"] = str(revisiones)
+        if self.puesto_aislado():
+            # E14: Forms lo arrancará Monitor por la puerta de seguridad (firma + sonda + proxy), como la cuenta restringida
+            import puesto_aislado as PA
+            env_m.update(PA.env_monitor(self))
+        else:
+            # E14 (revisión de seguridad): Monitor y el puesto Forms comparten un secreto de esta instalación; Monitor
+            # solo envía datos a quien demuestra tenerlo. Un Forms anterior a E14 no lo conoce: se omite para él.
+            sec = self.secreto_puesto()
+            if sec is not None:
+                env_m["MONITOREO_FORMS_PUESTO_SECRETO_FILE"] = str(sec)
         self._lanzar("monitor", [self.py("monitor"), "-m", "monitoreo"], self.monitor, env_m)
         return self._esperar_puerto(self.p["monitor"], 90)
 
@@ -647,7 +657,44 @@ class Lab:
         """E10: el Forms instalado trae la integración nativa con Network Engine (0.2.0rc1 o posterior)."""
         return (self.forms / "cauce_form_connector" / "red" / "diagnostico.py").exists()
 
+    def puesto_aislado(self) -> bool:
+        """E14: ¿este laboratorio arranca Forms aislado? Solo si se pidió (CAUCE_LAB_PUESTO_SEGURO=1) y el equipo lo
+        tiene todo. Si se pidió y falta algo, NO se cae al modo sin aislar: iniciar_forms lo dice y no arranca Forms."""
+        import puesto_aislado as PA
+        return PA.pedido()
+
+    def secreto_puesto(self) -> Path | None:
+        """Secreto Monitor↔Forms del laboratorio sin aislar (archivo en datos/, solo del dueño). None si el Forms
+        instalado es anterior a E14 (no sabría responder al reto y Monitor no le enviaría nada)."""
+        try:
+            conoce = any("CAUCE_MONITOR_SECRETO" in f.read_text("utf-8", errors="replace")
+                         for f in (self.forms / "cauce_form_connector").rglob("*.py"))
+        except OSError:
+            conoce = False
+        if not conoce:
+            return None
+        f = self.datos("forms-monitor.secreto")
+        if not f.exists():
+            f.write_text(secrets.token_urlsafe(32), "utf-8")
+        return f
+
     def iniciar_forms(self) -> bool:
+        if self.puesto_aislado():
+            import puesto_aislado as PA
+            falta = PA.faltantes(self) + PA.conector_al_dia(self)
+            if falta:
+                for x in falta:
+                    decir(f"  Puesto aislado NO disponible: {x}")
+                decir("  Forms no se arranca sin aislamiento en esta instalación.")
+                self.estado["puesto_aislado"] = {"ok": False, "motivo": "; ".join(falta)}
+                self.guardar()
+                return False
+            ok, motivo = PA.arrancar(self, decir=decir)
+            decir(f"  Puesto Forms aislado: {'ACTIVO' if ok else 'NO ARRANCÓ'} · {motivo}")
+            self.estado["puesto_aislado"] = {"ok": ok, "motivo": motivo}
+            self.estado["forms_nativo"] = ok
+            self.guardar()
+            return ok
         env_f = entorno_limpio({"CAUCE_AUDIT_PATH": str(self.datos("forms", "audit.jsonl")),
                                 "CAUCE_PROFILES_DIR": str(self.datos("forms", "profiles", "x").parent)})
         # E11: el puesto usa el Chromium que instaló el laboratorio (datos/ms-playwright); sin esto, la ventana de Forms
@@ -679,6 +726,9 @@ class Lab:
                     env_f["CAUCE_NE_CONNECTION_ID"] = "sim-a"
             self.estado["forms_nativo"] = cred.exists()
             self.guardar()
+        sec = self.secreto_puesto()
+        if sec is not None:
+            env_f["CAUCE_MONITOR_SECRETO_FILE"] = str(sec)
         self._lanzar("forms", [self.py("forms"), "-m", "cauce_form_connector.web.app", "--port", str(self.p["forms"]),
                                "--no-open"], self.forms, env_f)
         return self._esperar_puerto(self.p["forms"], 60)
@@ -727,6 +777,27 @@ class Lab:
             self.abrir()
         return self.resultado("inicio", {"ok": ok, "modo": modo, "servicios": det})
 
+    def situacion(self) -> dict:
+        """E14: lo que necesita un panel para pintar el estado sin terminal. Solo lee; sin credenciales."""
+        import puesto_aislado as PA
+        instalado = (self.d / "estado.json").exists()
+        out = {"carpeta": str(self.d), "instalado": instalado and bool(self.estado.get("instalado")),
+               "commits": {k: str(v)[:12] for k, v in (self.estado.get("commits") or {}).items()},
+               "desactualizado": self.desactualizado() if instalado else ["sin instalar"],
+               "motores": {}, "aislado": {"pedido": PA.pedido()}}
+        for nombre in ("network_engine", "monitor", "forms"):
+            puerto = self.p[nombre]
+            out["motores"][nombre] = {"puerto": puerto, "en_marcha": not puerto_libre(puerto)}
+        if PA.pedido():
+            out["aislado"]["faltantes"] = PA.faltantes(self)
+            out["aislado"]["conector"] = PA.conector_al_dia(self) if instalado else ["sin instalar"]
+            if out["motores"]["monitor"]["en_marcha"]:
+                e = PA.estado(self)
+                out["aislado"]["puesto"] = {k: e.get(k) for k in ("estado", "desde", "puerta", "ultimo_fin", "firma", "motivo")}
+        otro = ocupante(self.d)
+        out["ocupado_por"] = {"quien": otro.get("quien"), "desde": otro.get("desde")} if otro else None
+        return out
+
     def abrir(self) -> None:
         import webbrowser
         url = f"http://127.0.0.1:{self.p['monitor']}/#red"
@@ -769,6 +840,12 @@ class Lab:
             decir(f"AVISO: se detiene a la fuerza una validación en curso ({otro.get('quien')}). Esa validación no "
                   f"cuenta como aprobada; queda anotado en informes/detenciones_forzadas.jsonl")
         hechos = {}
+        if self.puesto_aislado() and solo in (None, "forms", "monitor") and not puerto_libre(self.p["monitor"]):
+            import puesto_aislado as PA             # cierre ordenado: Monitor revoca la credencial y limpia la cuenta
+            try:
+                hechos["puesto_aislado"] = PA.detener(self)
+            except Exception as e:  # noqa: BLE001 - al parar Monitor, Windows cierra el Job de Forms igualmente
+                hechos["puesto_aislado"] = f"no se pudo pedir el cierre ({type(e).__name__})"
         for nombre, pid in list((self.estado.get("pids") or {}).items()):
             if solo and nombre != solo:
                 continue
@@ -1074,6 +1151,8 @@ def main(argv=None) -> int:
     sub.add_parser("informe")
     pd = sub.add_parser("detener")
     pd.add_argument("--forzar", action="store_true", help="detener aunque haya una validación en curso (no cuenta)")
+    sub.add_parser("preparar-conector", help="E14: copia Forms para la cuenta restringida (sin administrador)")
+    sub.add_parser("situacion", help="E14: situación en JSON (instalación, motores, puertos, puesto aislado); solo lee")
     pt = sub.add_parser("todo", help="comprobar, iniciar, diagnóstico, pruebas e informe (deja los servicios en marcha)")
     pt.add_argument("--modo", choices=["simulado", "real"], default="simulado")
     pt.add_argument("--lab-url")
@@ -1099,7 +1178,16 @@ def main(argv=None) -> int:
         for x in m:
             decir(f"  Desactualizado: {x}")
         return 3 if m else 0
+    if a.cmd == "situacion":
+        decir(json.dumps(lab.situacion(), ensure_ascii=False))
+        return 0
     validar_carpeta(lab.d, crear=a.cmd == "instalar")
+    if a.cmd == "preparar-conector":
+        import puesto_aislado as PA
+        with Bloqueo(lab.d, "preparar-conector"):
+            r = PA.preparar_conector(lab, decir=decir)
+        decir(json.dumps(r, ensure_ascii=False))
+        return 0 if r.get("ok") else 1
     if a.cmd == "instalar":
         registrar_en(lab.d / "registros" / f"instalacion-{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}.log")
         with Bloqueo(lab.d, "instalar"):

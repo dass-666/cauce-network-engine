@@ -1,0 +1,499 @@
+"""E14 · Candidato instalable de Cauce (Network Engine + Monitor + Forms), separado de E11, E12 y E13.
+
+Mismo guion que E13 (scripts/e13/e13.py, que a su vez reutiliza E10) con OTRA combinación y OTRA carpeta:
+
+- Combinación: scripts/e14/versiones_e14.json.
+- Carpeta: %USERPROFILE%\\cauce-lab-e14 (CAUCE_E14_LAB para otra); respaldos en %USERPROFILE%\\cauce-lab-e14-respaldos.
+- Puertos: LOS MISMOS que E13 (Monitor 8600, Forms 9365, Network Engine 9380, portal propio 9370, proxy 9399). No es
+  un descuido: el aislamiento firmado (cortafuegos + filtros WFP de la cuenta restringida) solo deja a esa cuenta
+  llegar a 9370, 9380 y 9399. Cambiarlos exigiría administrador y otra firma. Por eso E14 y E13 no corren a la vez;
+  cada orden lo comprueba y no toca nada de E13 (ni su carpeta ni sus datos).
+- Forms AISLADO: si el equipo tiene el aislamiento preparado y firmado (C:\\CauceConector y la firma de E13), Forms lo
+  arranca Monitor como la cuenta restringida, por la puerta de seguridad. Si no, se dice claramente y Forms corre sin
+  aislar como en E13 (solo datos ficticios). `CAUCE_E14_SIN_AISLAR=1` fuerza el modo sin aislar (pruebas automáticas).
+
+Órdenes propias (las demás son las de E13/E10: comprobar | validar | jornadas | huellas | analizar | clave | resumen):
+
+  instalar --esperado COMMIT   instala o ACTUALIZA: respalda los datos, aparta la instalación anterior y la restaura si
+                               la nueva falla; después prepara el Forms de la cuenta restringida. Conserva datos.
+  iniciar [--automatica]       arranca los tres motores y el portal propio (sin abrir el navegador con --no-abrir)
+  detener                      cierre ordenado (puesto aislado, motores, portal)
+  situacion                    estado en JSON para el panel (solo lee)
+  diagnostico                  diagnóstico del equipo y de la instalación (solo lee)
+  respaldar | restaurar ZIP    como E13, incluyendo los datos del puesto aislado
+  desinstalar [--borrar-datos] quita los programas; conserva datos y respaldos salvo orden expresa
+  panel                        ventana «Cauce»: iniciar, detener, abrir, diagnóstico; sin terminal
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import zipfile
+from pathlib import Path
+
+AQUI = Path(__file__).resolve().parent
+RAIZ = AQUI.parent.parent
+_home = Path(os.environ.get("USERPROFILE") or os.environ.get("HOME") or Path.home())
+
+os.environ.setdefault("CAUCE_E10_VERSIONES", str(AQUI / "versiones_e14.json"))
+os.environ.setdefault("CAUCE_E10_DESPLAZAMIENTO", "500")
+os.environ.setdefault("CAUCE_E10_LAB", str(Path(os.environ.get("CAUCE_E14_LAB") or _home / "cauce-lab-e14")))
+os.environ.setdefault("CAUCE_E10_RESPALDOS", str(_home / "cauce-lab-e14-respaldos"))
+
+sys.path.insert(0, str(RAIZ / "scripts" / "e13"))
+sys.path.insert(0, str(RAIZ / "scripts" / "laboratorio_integrado"))
+import e13 as T  # noqa: E402  (fija E10 con las variables de arriba; aquí solo se añade lo de E14)
+import puesto_aislado as PA  # noqa: E402
+
+E, C = T.E, T.C
+NOMBRE = "E14"
+
+
+def e13_lab() -> Path:
+    return _home / "cauce-lab-e13"
+
+
+def _pid_vivo(pid: int) -> bool:
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+    import ctypes
+    h = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))     # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return False
+    codigo = ctypes.c_ulong()
+    ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(codigo))
+    ctypes.windll.kernel32.CloseHandle(h)
+    return codigo.value == 259                                          # STILL_ACTIVE
+
+
+def e13_en_marcha() -> str | None:
+    """E13 usa los mismos puertos: se reconoce por los procesos que anotó en SU estado.json (solo lectura)."""
+    o = C.en_uso(e13_lab())
+    if o:
+        return f"E13 está en uso ({o.get('quien')}, PID {o.get('pid')})"
+    try:
+        pids = (json.loads((e13_lab() / "estado.json").read_text("utf-8")).get("pids") or {})
+    except (OSError, ValueError):
+        pids = {}
+    vivos = [n for n, p in pids.items() if isinstance(p, int) and _pid_vivo(p)]
+    try:
+        portal = int((e13_lab() / "portal_demo.pid").read_text().strip())
+        if _pid_vivo(portal):
+            vivos.append("portal")
+    except (OSError, ValueError):
+        pass
+    return f"E13 está en marcha ({', '.join(vivos)}): ciérrala con su acceso «Cauce E13», opción 2" if vivos else None
+
+
+def e14_en_marcha() -> bool:
+    """Procesos de ESTA instalación vivos (no basta mirar los puertos: son los mismos que los de E13)."""
+    lab = E.e10_lab()
+    if C.en_uso(lab):
+        return True
+    try:
+        pids = list((json.loads((lab / "estado.json").read_text("utf-8")).get("pids") or {}).values())
+    except (OSError, ValueError):
+        pids = []
+    try:
+        pids.append(int((lab / "portal_demo.pid").read_text().strip()))
+    except (OSError, ValueError):
+        pass
+    return any(isinstance(p, int) and _pid_vivo(p) for p in pids)
+
+
+_otras13 = T.otras_paradas
+
+
+def otras_paradas() -> list[str]:
+    err = _otras13()
+    e = e13_en_marcha()
+    if e:
+        err.append(e)
+    return err
+
+
+E.otras_paradas = otras_paradas
+T.otras_paradas = otras_paradas
+
+
+def modo_aislado() -> bool:
+    """Decide (y deja en el entorno) si esta sesión usa el puesto aislado. Nunca degrada en silencio."""
+    if os.environ.get("CAUCE_E14_SIN_AISLAR") == "1" or os.name != "nt":
+        os.environ.pop(PA.VARIABLE, None)
+        return False
+    if PA.raiz().is_dir() and (PA.claves() / "aislamiento_firmado.json").is_file():
+        os.environ[PA.VARIABLE] = "1"
+        return True
+    os.environ.pop(PA.VARIABLE, None)
+    return False
+
+
+def _aviso_modo() -> None:
+    if modo_aislado():
+        E.decir("  Forms AISLADO: lo arranca Monitor como la cuenta restringida, por la puerta de seguridad firmada.")
+    else:
+        E.decir("  AVISO: Forms SIN AISLAR en este equipo (falta C:\\CauceConector o la firma del aislamiento). "
+                "Solo datos ficticios.")
+
+
+def url_forms(espera_s: float = 20.0) -> str:
+    lab = E.e10_lab()
+    f = (PA.raiz() / "trabajo" / "e14" / "estado" / "interfaz_sesion.url") if modo_aislado() else \
+        (lab / "datos" / "forms" / "estado" / "interfaz_sesion.url")
+    fin = time.time() + espera_s
+    while time.time() < fin:
+        try:
+            u = f.read_text("utf-8").strip()
+            if u.startswith("http://127.0.0.1:"):
+                return u
+        except OSError:
+            pass
+        time.sleep(0.5)
+    return f"http://127.0.0.1:{8865 + E.DESPLAZAMIENTO}/"
+
+
+T.url_forms = url_forms
+
+
+def urls() -> dict:
+    return {"Estado de Cauce (Monitor)": f"http://127.0.0.1:{8100 + E.DESPLAZAMIENTO}/#cauce",
+            "Forms (puesto)": url_forms(), "Portal propio (trámite ficticio)": f"http://127.0.0.1:{T.PUERTO_PORTAL}/tramite"}
+
+
+def instalar(esperado: str | None, fuente_forms: str | None = None) -> int:
+    """Instala o actualiza de forma controlada. E10 ya respalda los datos, aparta la instalación anterior y la
+    restaura si la nueva falla; aquí se añade el Forms de la cuenta restringida."""
+    aislado = modo_aislado()
+    rc = E.instalar(esperado, fuente_forms)
+    if rc != 0:
+        return rc
+    if aislado:
+        E.decir("E14 · Forms de la cuenta restringida (sin administrador; no cambia la cuenta, las ACL ni los filtros):")
+        if E.lab_py("preparar-conector") != 0:
+            E.decir("ERROR: no se pudo preparar el Forms de la cuenta restringida. La instalación queda hecha, pero el "
+                    "puesto aislado no arrancará hasta resolverlo (vuelve a ejecutar INSTALAR_E14.cmd).")
+            return 1
+    else:
+        _aviso_modo()
+    E.decir("Instalación E14: OK. E11, E12 y E13 no se han tocado.")
+    return 0
+
+
+def iniciar(abrir: bool = True) -> int:
+    err = E.comprobar() + otras_paradas()
+    if err:
+        for e in err:
+            E.decir("ERROR: " + e)
+        return 2
+    if E.lab_py("al-dia") != 0:
+        E.decir("ERROR: E14 no está instalada o no corresponde a este commit: ejecuta INSTALAR_E14.cmd")
+        return 2
+    if C.puerto_ocupado(T.PUERTO_PORTAL):
+        E.decir(f"ERROR: el puerto {T.PUERTO_PORTAL} del portal propio está ocupado: detén E14 (o E13) antes")
+        return 2
+    lab = E.e10_lab()
+    E.decir("E14 · laboratorio: red SIMULADA, portal PROPIO en 127.0.0.1, expedientes FICTICIOS.")
+    _aviso_modo()
+    # el portal propio va PRIMERO: el puesto aislado lo necesita al arrancar y es de la cuenta de Monitor
+    (lab / "informes").mkdir(parents=True, exist_ok=True)
+    bin_ = "Scripts" if E.WINDOWS else "bin"
+    py_f = lab / "forms" / ".venv" / bin_ / ("python.exe" if E.WINDOWS else "python")
+    log = open(lab / "informes" / "portal_demo.log", "ab")
+    p = subprocess.Popen([str(py_f), str(RAIZ / "scripts" / "e10" / "portal_e10.py"), "--forms", str(lab / "forms"),
+                          "--port", str(T.PUERTO_PORTAL), "--registro", str(lab / "informes" / "portal_recepciones.jsonl")],
+                         cwd=str(lab / "forms"), stdout=log, stderr=log, creationflags=0x00000200 | 0x08000000 if E.WINDOWS else 0,
+                         start_new_session=not E.WINDOWS)
+    T._pid_portal().write_text(str(p.pid))
+    for _ in range(40):
+        if C.puerto_ocupado(T.PUERTO_PORTAL):
+            break
+        time.sleep(0.5)
+    else:
+        E.decir(f"ERROR: el portal propio no respondió en {T.PUERTO_PORTAL}")
+        return 1
+    if E.lab_py("iniciar", "--modo", "simulado", "--no-abrir") != 0:
+        E.decir("ERROR: no arrancaron los tres motores (ver arriba). Usa «Detener» y vuelve a intentarlo.")
+        return 1
+    E.decir("")
+    for k, u in urls().items():
+        E.decir(f"  {k}: {u.split('#sesion=')[0]}")
+    E.decir("  Usuario de Monitor: admin (el panel copia la contraseña al portapapeles).")
+    if abrir:
+        import webbrowser
+        for u in urls().values():
+            webbrowser.open(u)
+    return 0
+
+
+def detener(forzar: bool = False) -> int:
+    modo_aislado()
+    rc = E.lab_py("detener", *(["--forzar"] if forzar else []))
+    E.decir(T.detener_portal())
+    return rc
+
+
+def situacion() -> dict:
+    """Todo lo que el panel necesita, en un JSON. Solo lee."""
+    aislado = modo_aislado()
+    lab = E.e10_lab()
+    out = {"nombre": NOMBRE, "carpeta": str(lab), "aislado": aislado, "instalado": (lab / "estado.json").exists(),
+           "portal": {"puerto": T.PUERTO_PORTAL, "en_marcha": C.puerto_ocupado(T.PUERTO_PORTAL)},
+           "otras": otras_paradas(), "clon": C.git(RAIZ, "rev-parse", "HEAD")[:12]}
+    if out["instalado"]:
+        r = subprocess.run([sys.executable, str(E.LAB_PKG / "lab.py"), "--dir", str(lab), "situacion"], cwd=str(E.LAB_PKG),
+                           env=E.entorno(), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+        try:
+            out["lab"] = json.loads(r.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            out["lab_error"] = (r.stderr or r.stdout)[-300:]
+    return out
+
+
+def _acl_abierta(ruta: Path) -> bool:
+    """¿«Todos» o «Usuarios autentificados» pueden escribir ahí? (solo lee con icacls)."""
+    if os.name != "nt" or not ruta.exists():
+        return False
+    r = subprocess.run(["icacls", str(ruta)], capture_output=True, text=True, errors="replace")
+    for linea in r.stdout.splitlines():
+        l = linea.lower()
+        if any(g in l for g in ("todos:", "everyone:", "usuarios autentificados:", "authenticated users:")) and \
+                any(p in linea for p in ("(F)", "(M)", "(W)")):
+            return True
+    return False
+
+
+def diagnostico() -> int:
+    """Diagnóstico del equipo y de la instalación. Solo lee; no arranca ni cambia nada."""
+    aislado = modo_aislado()
+    lab = E.e10_lab()
+    puntos: list[tuple[str, str, str]] = []
+
+    def p(nivel, nombre, detalle):
+        puntos.append((nivel, nombre, detalle))
+    p("OK" if sys.version_info >= (3, 10) else "ERROR", "Python de este panel", sys.version.split()[0])
+    libre = shutil.disk_usage(lab if lab.exists() else lab.parent).free / 2 ** 30
+    p("OK" if libre >= 3 else "ERROR", "Espacio en disco", f"{libre:.1f} GB libres (hacen falta 3)")
+    p("OK" if shutil.which("git") else "ERROR", "git", shutil.which("git") or "no encontrado")
+    err = E.comprobar()
+    p("OK" if not err else "ERROR", "Clon de Network Engine", "; ".join(err) or f"{RAIZ} en {C.git(RAIZ, 'rev-parse', 'HEAD')[:12]}")
+    otras = otras_paradas()
+    p("OK" if not otras else "AVISO", "Otras combinaciones", "; ".join(otras) or "ninguna en marcha")
+    s = situacion()
+    labs = s.get("lab") or {}
+    if not s["instalado"]:
+        p("AVISO", "Instalación E14", "sin instalar: INSTALAR_E14.cmd")
+    else:
+        des = labs.get("desactualizado") or []
+        p("OK" if not des else "AVISO", "Instalación E14", "; ".join(des) or "al día: " + ", ".join(
+            f"{k} {v[:7]}" for k, v in (labs.get("commits") or {}).items()))
+        for n, m in (labs.get("motores") or {}).items():
+            p("OK", f"Motor {n}", f"puerto {m['puerto']}: {'en marcha' if m['en_marcha'] else 'detenido'}")
+    if os.name == "nt":
+        if aislado:
+            f = (labs.get("aislado") or {}).get("faltantes") if labs else None
+            con = (labs.get("aislado") or {}).get("conector") if labs else None
+            p("OK" if not f else "ERROR", "Aislamiento del equipo", "; ".join(f or []) or
+              f"cuenta {PA.CUENTA}, {PA.raiz()} y resultado firmado presentes")
+            if con is not None:
+                p("OK" if not con else "AVISO", "Forms de la cuenta restringida", "; ".join(con) or "preparado y al día")
+            puesto = (labs.get("aislado") or {}).get("puesto") or {}
+            fir = puesto.get("firma") or {}
+            if fir:
+                p("OK" if fir.get("valida") and (fir.get("dias_restantes") or 0) > 5 else ("AVISO" if fir.get("valida") else "ERROR"),
+                  "Firma del aislamiento", f"firmó {fir.get('firmado_por')}; vence en {fir.get('dias_restantes')} día(s)"
+                  if fir.get("valida") else "no válida: " + ", ".join(fir.get("fallos") or []))
+            else:
+                p("AVISO", "Firma del aislamiento", "se comprueba con Monitor en marcha (y en cada apertura del puesto)")
+        else:
+            p("AVISO", "Aislamiento del equipo", "no preparado: Forms correría sin aislar (solo datos ficticios)")
+        tmp = Path(os.environ.get("TEMP") or "")
+        if tmp and _acl_abierta(tmp):
+            p("AVISO", "Carpeta temporal del usuario", f"{tmp} admite escritura de otras cuentas («Todos»). Cauce no "
+              "instala código ahí y la prueba de aislamiento lo detecta, pero conviene restringirla")
+        if _acl_abierta(lab) or _acl_abierta(lab / "datos"):
+            p("ERROR", "Permisos de la instalación", f"{lab} admite escritura de otras cuentas")
+        elif lab.exists():
+            p("OK", "Permisos de la instalación", "solo el dueño, SYSTEM y Administradores")
+    ancho = max(len(n) for _, n, _ in puntos)
+    for nivel, nombre, detalle in puntos:
+        E.decir(f"  [{nivel:5}] {nombre.ljust(ancho)}  {detalle}")
+    errores = [x for x in puntos if x[0] == "ERROR"]
+    E.decir(f"\nRESULTADO: {'HAY ERRORES' if errores else 'sin errores'} · {sum(1 for x in puntos if x[0] == 'AVISO')} aviso(s)")
+    try:
+        (lab / "informes").mkdir(parents=True, exist_ok=True)
+        (lab / "informes" / "diagnostico_equipo.json").write_text(json.dumps(
+            {"cuando": time.strftime("%Y-%m-%d %H:%M:%S"), "puntos": [{"nivel": a, "punto": b, "detalle": c} for a, b, c in puntos]},
+            ensure_ascii=False, indent=1), "utf-8")
+    except OSError:
+        pass
+    return 1 if errores else 0
+
+
+# ------------------------------------------------------------------------------------------- respaldos con el puesto
+DATOS_PUESTO = "puesto-aislado"
+NO_RETROCEDEN = ("estado/operaciones.json", "estado/operaciones.json.bak", "estado/huella.key", "estado/puesto.json")
+
+
+def _datos_puesto() -> Path:
+    return PA.raiz() / "trabajo" / "e14"
+
+
+def respaldar(silencioso: bool = False) -> str:
+    z = Path(E.respaldar(silencioso=True))
+    d = _datos_puesto()
+    if d.is_dir():
+        with zipfile.ZipFile(z, "a", zipfile.ZIP_DEFLATED) as zf:
+            for f in sorted(d.rglob("*")):
+                rel = f.relative_to(d).as_posix()
+                if f.is_file() and rel != "ne-session.token" and not rel.startswith("tmp/"):   # la credencial no viaja
+                    zf.write(f, f"{DATOS_PUESTO}/{rel}")
+        z.with_suffix(".zip.sha256").write_text(f"{E._sha(z)}  {z.name}\n", "utf-8")
+    if not silencioso:
+        E.decir(f"Respaldo: {z} (+ .sha256). Incluye los datos del puesto aislado. Credenciales solo de laboratorio.")
+    return str(z)
+
+
+def restaurar(zpath: str) -> int:
+    rc = E.restaurar(zpath)
+    if rc != 0:
+        return rc
+    origen = E.e10_lab() / "datos" / DATOS_PUESTO
+    if origen.is_dir():
+        d = _datos_puesto()
+        d.mkdir(parents=True, exist_ok=True)
+        for f in sorted(origen.rglob("*")):
+            if not f.is_file():
+                continue
+            rel = f.relative_to(origen).as_posix()
+            destino = d / rel
+            if rel in NO_RETROCEDEN and destino.exists():
+                continue                    # el registro de operaciones de Forms NUNCA retrocede
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, destino)
+        shutil.rmtree(origen, ignore_errors=True)
+        E.decir("Datos del puesto aislado restaurados (el registro de operaciones actual se conserva: no retrocede).")
+    return 0
+
+
+def desinstalar(borrar_datos: bool) -> int:
+    """Quita los PROGRAMAS de E14. Conserva datos, informes y respaldos salvo --borrar-datos + frase. Nunca toca la
+    cuenta restringida, sus permisos, el cortafuegos, los filtros ni E11/E12/E13."""
+    modo_aislado()
+    lab = E.e10_lab()
+    if not lab.exists():
+        E.decir("E14 no está instalada.")
+        return 0
+    if e14_en_marcha():
+        E.decir("ERROR: E14 está en marcha: deténla antes de desinstalar.")
+        return 2
+    z = None
+    if (lab / "datos").exists():
+        z = respaldar(silencioso=True)
+        E.decir(f"  Respaldo previo de los datos: {z}")
+    if borrar_datos:
+        if input("Escribe BORRAR DATOS E14 para borrar también datos e informes (el respaldo se conserva): ").strip() != "BORRAR DATOS E14":
+            E.decir("No se borró nada.")
+            return 2
+    quitados = []
+    for nombre in ("network-engine", "monitor", "forms", ".anterior", "estado.json", "instalacion_e10.json", "portal_demo.pid"):
+        x = lab / nombre
+        if x.is_dir():
+            shutil.rmtree(x, ignore_errors=True)
+        elif x.exists():
+            x.unlink()
+        else:
+            continue
+        quitados.append(nombre)
+    for x in (PA.raiz() / "forms-e14", PA.raiz() / "ms-playwright-e14", PA.raiz() / "config-e14", PA.raiz() / "forms-e14.anterior"):
+        if x.is_dir():
+            shutil.rmtree(x, ignore_errors=True)
+            quitados.append(str(x))
+    nav = lab / "datos" / "ms-playwright"
+    if nav.is_dir():
+        shutil.rmtree(nav, ignore_errors=True)          # el navegador no es un dato: se reinstala
+    if borrar_datos:
+        for x in (lab / "datos", lab / "informes", lab / "registros", _datos_puesto()):
+            shutil.rmtree(x, ignore_errors=True)
+        try:
+            lab.rmdir()
+        except OSError:
+            pass
+    for nombre in ("Cauce E14.lnk",):
+        acceso = _home / "Desktop" / nombre
+        if acceso.exists():
+            acceso.unlink()
+            quitados.append(nombre)
+    E.decir(f"Desinstalado: {', '.join(quitados) or 'nada que quitar'}.")
+    E.decir(("Datos borrados. " if borrar_datos else f"Datos conservados en {lab / 'datos'}. ") + f"Respaldo: {z or 'no había datos'}")
+    E.decir("La cuenta restringida, sus permisos, los filtros de red y E11/E12/E13 no se han tocado.")
+    return 0
+
+
+def acceso_directo() -> int:
+    """Acceso «Cauce E14» en el escritorio: abre el panel sin terminal (pythonw)."""
+    if os.name != "nt":
+        return 0
+    pyw = Path(sys.executable).with_name("pythonw.exe")
+    destino = _home / "Desktop" / "Cauce E14.lnk"
+    ps = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{destino}');"
+          f"$s.TargetPath='{pyw if pyw.exists() else sys.executable}';$s.Arguments='\"{AQUI / 'cauce_panel.pyw'}\"';"
+          f"$s.WorkingDirectory='{AQUI}';$s.Description='Cauce E14 (candidato): panel de inicio y cierre';$s.Save()")
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True)
+    E.decir(f"Acceso directo: {destino}" if r.returncode == 0 else f"No se pudo crear el acceso directo: {r.stderr[-200:]}")
+    return r.returncode
+
+
+def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    cmd = argv[0] if argv else ""
+    if cmd == "instalar":
+        esperado = argv[argv.index("--esperado") + 1] if "--esperado" in argv else None
+        fuente = argv[argv.index("--fuente-forms") + 1] if "--fuente-forms" in argv else None
+        rc = instalar(esperado, fuente)
+        if rc == 0 and "--sin-acceso" not in argv:
+            acceso_directo()
+        return rc
+    if cmd in ("iniciar", "demo"):
+        if "--automatica" in argv:
+            os.environ["CAUCE_LAB_FORMS_AUTOMATICA"] = "1"
+            E.decir("AVISO: modalidad AUTOMÁTICA de Forms DISPONIBLE (no activa); solo portal propio y con frase por lote."
+                    + (" En el puesto aislado NO se habilita: sigue apagada." if modo_aislado() else ""))
+        return iniciar("--no-abrir" not in argv)
+    if cmd == "detener":
+        return detener("--forzar" in argv)
+    if cmd == "situacion":
+        print(json.dumps(situacion(), ensure_ascii=False))
+        return 0
+    if cmd == "diagnostico":
+        return diagnostico()
+    if cmd == "respaldar":
+        respaldar()
+        return 0
+    if cmd == "restaurar" and len(argv) > 1:
+        return restaurar(argv[1])
+    if cmd == "desinstalar":
+        return desinstalar("--borrar-datos" in argv)
+    if cmd == "urls":
+        modo_aislado()
+        print(json.dumps(urls(), ensure_ascii=False))
+        return 0
+    if cmd == "acceso":
+        return acceso_directo()
+    if cmd == "panel":
+        import runpy
+        runpy.run_path(str(AQUI / "cauce_panel.pyw"), run_name="__main__")
+        return 0
+    modo_aislado()
+    return T.main(argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
