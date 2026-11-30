@@ -187,7 +187,7 @@ def instalar(esperado: str | None, fuente_forms: str | None = None) -> int:
     return 0
 
 
-def iniciar(abrir: bool = True) -> int:
+def iniciar(abrir: bool = True, real: bool = False) -> int:
     err = E.comprobar() + otras_paradas()
     if err:
         for e in err:
@@ -200,9 +200,12 @@ def iniciar(abrir: bool = True) -> int:
         E.decir(f"ERROR: el puerto {T.PUERTO_PORTAL} del portal propio está ocupado: detén E14 (o E13) antes")
         return 2
     lab = E.e10_lab()
-    E.decir("E14 · laboratorio: red SIMULADA, portal PROPIO en 127.0.0.1, expedientes FICTICIOS.")
+    E.decir(f"E14 · laboratorio: red {'REAL (mediciones de este equipo)' if real else 'SIMULADA'}, portal PROPIO en 127.0.0.1, expedientes FICTICIOS.")
     _aviso_modo()
-    if E.lab_py("iniciar", "--modo", "simulado", "--no-abrir") != 0:
+    # E15: con «real», Network Engine mide las interfaces de este equipo (solo abre y cierra conexiones TCP al destino
+    # autorizado github.com:443, como la prueba física de E13); sin él, enlaces simulados de laboratorio.
+    modo = ["--modo", "real", "--objetivo", "github.com:443"] if real else ["--modo", "simulado"]
+    if E.lab_py("iniciar", *modo, "--no-abrir") != 0:
         E.decir("ERROR: no arrancaron los tres motores (ver arriba). Usa «Detener» y vuelve a intentarlo.")
         return 1
     # portal propio (de la cuenta de Monitor): después de los motores, porque el laboratorio comprueba ANTES que
@@ -496,7 +499,7 @@ def main(argv=None) -> int:
             os.environ["CAUCE_LAB_FORMS_AUTOMATICA"] = "1"
             E.decir("AVISO: modalidad AUTOMÁTICA de Forms DISPONIBLE (no activa); solo portal propio y con frase por lote."
                     + (" En el puesto aislado NO se habilita: sigue apagada." if modo_aislado() else ""))
-        return iniciar("--no-abrir" not in argv)
+        return iniciar("--no-abrir" not in argv, real="--real" in argv)
     if cmd == "detener":
         return detener("--forzar" in argv)
     if cmd == "situacion":

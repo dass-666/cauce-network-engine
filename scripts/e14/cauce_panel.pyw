@@ -64,7 +64,8 @@ class Panel:
         bot = ttk.Frame(raiz, padding=(12, 2))
         bot.pack(fill="x")
         self.botones = {}
-        for nombre, texto, fn in (("iniciar", "Iniciar Cauce", self.iniciar), ("detener", "Detener todo", self.detener),
+        for nombre, texto, fn in (("iniciar", "Iniciar Cauce", self.iniciar), ("real", "Iniciar (mediciones reales)", self.iniciar_real),
+                                  ("detener", "Detener todo", self.detener),
                                   ("abrir", "Abrir Cauce", self.abrir), ("clave", "Copiar contraseña", self.clave),
                                   ("diag", "Diagnóstico", self.diagnostico), ("resp", "Respaldar datos", self.respaldar), ("fis", "Prueba física", self.fisica)):
             b = ttk.Button(bot, text=texto, command=fn)
@@ -190,6 +191,10 @@ class Panel:
     # ------------------------------------------------------------------ botones
     def iniciar(self) -> None:
         self.en_segundo_plano("Iniciando Cauce (puede tardar un minuto)", "iniciar", "--no-abrir", despues=self.abrir)
+
+    def iniciar_real(self) -> None:
+        self.en_segundo_plano("Iniciando con mediciones REALES de red (Network Engine mide este equipo)", "iniciar", "--no-abrir", "--real",
+                              despues=self.abrir)
 
     def detener(self) -> None:
         self.en_segundo_plano("Deteniendo todo", "detener")
