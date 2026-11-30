@@ -6,7 +6,7 @@
   },
   "monitor": {
     "repo": "dass-666/cauce-monitor-engine",
-    "commit": "13472c541c22fd06e890f40f7b7d7d1e5d81b106",
+    "commit": "dedd41f88131c1fc9be1dfabb14becb41eb0d09b",
     "rama": "claude/project-thread-91e9y6",
     "version": "2.2.2-dev",
     "_nota": "E14: puesto Forms aislado (puerta→lanzamiento), «Estado de Cauce», carrera diario/ancla, respaldo firmado, puesto Forms autenticado."
