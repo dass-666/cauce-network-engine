@@ -175,6 +175,13 @@ def instalar(esperado: str | None, fuente_forms: str | None = None) -> int:
     rc = E.instalar(esperado, fuente_forms)
     if rc != 0:
         return rc
+    # E15: el observador de páginas (y su asistente) usa Node + Playwright desde la carpeta de Monitor
+    mon = E.e10_lab() / "monitor"
+    if not (mon / "node_modules" / "playwright").exists():
+        E.decir("E14 · navegador del observador de páginas (Node + Playwright, en la carpeta de Monitor) …")
+        py_m = mon / ".venv" / ("Scripts" if E.WINDOWS else "bin") / ("python.exe" if E.WINDOWS else "python")
+        if subprocess.call([str(py_m), str(mon / "scripts" / "preparar_navegador.py")], cwd=str(mon)) != 0:
+            E.decir("AVISO: no se pudo preparar el navegador del observador; «Páginas observadas» no podrá analizar ni observar.")
     if aislado:
         E.decir("E14 · Forms de la cuenta restringida (sin administrador; no cambia la cuenta, las ACL ni los filtros):")
         if E.lab_py("preparar-conector") != 0:
