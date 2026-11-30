@@ -98,6 +98,9 @@ def main() -> None:
         for k in ("Content-Type", "Cookie", "Accept", "X-Requested-With"):
             if self.headers.get(k):
                 req.add_header(k, self.headers[k])
+        if externo and self.headers.get("Authorization") and metodo == "GET":
+            # E15: consulta de SOLO LECTURA a la API del software externo (p. ej. verificar una cita): solo en GET
+            req.add_header("Authorization", self.headers["Authorization"])
         if externo and self.headers.get("Host"):
             req.add_header("Host", self.headers["Host"])
         abrir = urllib.request.build_opener(urllib.request.ProxyHandler({}), SinRedireccion()).open
