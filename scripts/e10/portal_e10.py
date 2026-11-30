@@ -29,6 +29,11 @@ def main() -> None:
     ap.add_argument("--citas", default=None,
                     help="E15: dirección LOCAL del portal de citas de laboratorio; sus páginas /cita se sirven también desde "
                          "aquí (el puerto que ya permite el aislamiento firmado: Forms no necesita otro)")
+    ap.add_argument("--externo", default=None,
+                    help="E15: dirección LOCAL (127.0.0.1) de un software EXTERNO de laboratorio bajo nuestro control (p. ej. "
+                         "Easy!Appointments); sus rutas --externo-rutas se sirven desde este puerto, el único que el "
+                         "aislamiento firmado deja alcanzar al Forms aislado. El aislamiento no cambia.")
+    ap.add_argument("--externo-rutas", default="/index.php,/assets/,/storage/")
     ap.add_argument("--registro", default=None,
                     help="archivo JSONL donde se anota cada POST recibido (datos FICTICIOS): sobrevive al reinicio")
     a = ap.parse_args()
@@ -66,9 +71,21 @@ def main() -> None:
                     with open(a.registro, "a", encoding="utf-8") as fh:
                         fh.write(json.dumps(linea, ensure_ascii=False) + "\n")
 
+    from urllib.parse import urlsplit as _us
+    if a.externo and _us(a.externo).hostname not in ("127.0.0.1", "localhost"):
+        raise SystemExit("--externo debe ser una dirección de este equipo (127.0.0.1)")
+    rutas_ext = tuple(r.strip() for r in a.externo_rutas.split(",") if r.strip())
+
     def _citas(self, metodo: str) -> bool:
-        """E15: reenvía /cita… al portal de citas LOCAL (127.0.0.1), sin seguir redirecciones (sus rutas son relativas)."""
-        if not a.citas or not (self.path == "/cita" or self.path.startswith(("/cita/", "/cita?"))):
+        """E15: reenvía /cita… al portal de citas LOCAL (127.0.0.1), sin seguir redirecciones (sus rutas son relativas).
+        Y, con --externo, las rutas del software externo de laboratorio (con el Host de ESTE portal, para que el software
+        construya sus enlaces sobre este puerto)."""
+        externo = bool(a.externo) and self.path.startswith(rutas_ext)
+        if externo:
+            base = a.externo
+        elif a.citas and (self.path == "/cita" or self.path.startswith(("/cita/", "/cita?"))):
+            base = a.citas
+        else:
             return False
         import urllib.error
         import urllib.request
@@ -77,10 +94,12 @@ def main() -> None:
             def redirect_request(self, *args, **kw):
                 return None
         n = int(self.headers.get("Content-Length") or 0)
-        req = urllib.request.Request(a.citas.rstrip("/") + self.path, data=self.rfile.read(n) if n else None, method=metodo)
-        for k in ("Content-Type", "Cookie", "Accept"):
+        req = urllib.request.Request(base.rstrip("/") + self.path, data=self.rfile.read(n) if n else None, method=metodo)
+        for k in ("Content-Type", "Cookie", "Accept", "X-Requested-With"):
             if self.headers.get(k):
                 req.add_header(k, self.headers[k])
+        if externo and self.headers.get("Host"):
+            req.add_header("Host", self.headers["Host"])
         abrir = urllib.request.build_opener(urllib.request.ProxyHandler({}), SinRedireccion()).open
         try:
             r = abrir(req, timeout=20)

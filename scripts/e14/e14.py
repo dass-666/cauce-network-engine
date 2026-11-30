@@ -228,9 +228,18 @@ def iniciar(abrir: bool = True, real: bool = False) -> int:
     bin_ = "Scripts" if E.WINDOWS else "bin"
     py_f = lab / "forms" / ".venv" / bin_ / ("python.exe" if E.WINDOWS else "python")
     log = open(lab / "informes" / "portal_demo.log", "ab")
+    # E15: software externo de laboratorio (p. ej. Easy!Appointments local) servido desde el puerto del portal propio,
+    # el único que el aislamiento firmado deja alcanzar al Forms aislado. Se declara en demo/externo_local.json.
+    extra_ext: list[str] = []
+    try:
+        ext = json.loads((lab / "demo" / "externo_local.json").read_text("utf-8"))
+        if str(ext.get("url", "")).startswith(("http://127.0.0.1:", "http://localhost:")):
+            extra_ext = ["--externo", ext["url"]] + (["--externo-rutas", ",".join(ext["rutas"])] if ext.get("rutas") else [])
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
     p = subprocess.Popen([str(py_f), str(RAIZ / "scripts" / "e10" / "portal_e10.py"), "--forms", str(lab / "forms"),
                           "--port", str(T.PUERTO_PORTAL), "--registro", str(lab / "informes" / "portal_recepciones.jsonl"),
-                          "--citas", f"http://127.0.0.1:{PUERTO_CITAS}"],
+                          "--citas", f"http://127.0.0.1:{PUERTO_CITAS}", *extra_ext],
                          cwd=str(lab / "forms"), stdout=log, stderr=log, creationflags=0x00000200 | 0x08000000 if E.WINDOWS else 0,
                          start_new_session=not E.WINDOWS)
     T._pid_portal().write_text(str(p.pid))
