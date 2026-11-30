@@ -165,7 +165,8 @@ T.url_forms = url_forms
 
 def urls() -> dict:
     return {"Estado de Cauce (Monitor)": f"http://127.0.0.1:{8100 + E.DESPLAZAMIENTO}/#cauce",
-            "Forms (puesto)": url_forms(), "Portal propio (trámite ficticio)": f"http://127.0.0.1:{T.PUERTO_PORTAL}/tramite"}
+            "Forms (puesto)": url_forms(), "Portal propio (trámite ficticio)": f"http://127.0.0.1:{T.PUERTO_PORTAL}/tramite",
+            "Portal propio de citas": f"http://127.0.0.1:{PUERTO_CITAS}/cita"}
 
 
 def instalar(esperado: str | None, fuente_forms: str | None = None) -> int:
@@ -212,6 +213,12 @@ def iniciar(abrir: bool = True, real: bool = False) -> int:
     # E15: con «real», Network Engine mide las interfaces de este equipo (solo abre y cierra conexiones TCP al destino
     # autorizado github.com:443, como la prueba física de E13); sin él, enlaces simulados de laboratorio.
     modo = ["--modo", "real", "--objetivo", "github.com:443"] if real else ["--modo", "simulado"]
+    # E15: portal propio de CITAS (portal de reservaciones de laboratorio de Monitor, 127.0.0.1:8200, datos ficticios).
+    # Va antes de los motores: Monitor lee al arrancar el testigo de control que habilita su «Calendario lab».
+    r = iniciar_portal_citas()
+    if r:
+        E.decir("ERROR: " + r)
+        return 2
     if E.lab_py("iniciar", *modo, "--no-abrir") != 0:
         E.decir("ERROR: no arrancaron los tres motores (ver arriba). Usa «Detener» y vuelve a intentarlo.")
         return 1
@@ -249,7 +256,67 @@ def detener(forzar: bool = False) -> int:
     modo_aislado()
     rc = E.lab_py("detener", *(["--forzar"] if forzar else []))
     E.decir(T.detener_portal())
+    E.decir(detener_portal_citas())
     return rc
+
+
+# ------------------------------------------------------------------ E15 · portal propio de citas
+PUERTO_CITAS = 8200
+TOKEN_CONSULTA_LAB = "token-prueba-portal-local"     # el de monitoreo/captura/portal.py: solo 127.0.0.1, datos ficticios
+
+
+def _citas() -> Path:
+    return E.e10_lab() / "datos" / "portal-citas"
+
+
+def iniciar_portal_citas() -> str | None:
+    """Arranca el portal de reservaciones de laboratorio (el de Monitor, `python -m portal_reservas`) en 127.0.0.1:8200,
+    con sus datos en datos/portal-citas. El testigo de control (rutas /control del laboratorio) se genera una vez y solo
+    lo leen el laboratorio y Monitor. Nunca un portal externo."""
+    import secrets
+    lab = E.e10_lab()
+    d = _citas()
+    d.mkdir(parents=True, exist_ok=True)
+    tok = d / "control.token"
+    if not tok.exists():
+        tok.write_text(secrets.token_urlsafe(24), "utf-8")
+    if C.puerto_ocupado(PUERTO_CITAS):
+        return f"el puerto {PUERTO_CITAS} del portal de citas está ocupado: detén lo que lo use antes"
+    bin_ = "Scripts" if E.WINDOWS else "bin"
+    py_m = lab / "monitor" / ".venv" / bin_ / ("python.exe" if E.WINDOWS else "python")
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("MONITOREO_", "CAUCE_", "PORTAL_"))}
+    env.update(PORTAL_TOKEN=TOKEN_CONSULTA_LAB, PORTAL_TOKEN_CONTROL=tok.read_text("utf-8").strip())
+    (lab / "informes").mkdir(parents=True, exist_ok=True)
+    log = open(lab / "informes" / "portal_citas.log", "ab")
+    p = subprocess.Popen([str(py_m), "-m", "portal_reservas", "--puerto", str(PUERTO_CITAS), "--host", "127.0.0.1",
+                          "--datos", str(d / "estado.json")], cwd=str(lab / "monitor"), env=env, stdout=log, stderr=log,
+                         creationflags=0x00000200 | 0x08000000 if E.WINDOWS else 0, start_new_session=not E.WINDOWS)
+    (lab / "portal_citas.pid").write_text(str(p.pid))
+    for _ in range(40):
+        if C.puerto_ocupado(PUERTO_CITAS):
+            return None
+        time.sleep(0.5)
+    return f"el portal de citas no respondió en {PUERTO_CITAS} (ver informes/portal_citas.log)"
+
+
+def detener_portal_citas() -> str:
+    f = E.e10_lab() / "portal_citas.pid"
+    if not f.exists():
+        return "sin portal de citas"
+    try:
+        pid = int(f.read_text().strip())
+    except ValueError:
+        f.unlink(missing_ok=True)
+        return "pid del portal de citas ilegible: borrado"
+    if E.WINDOWS:
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+    else:
+        try:
+            os.kill(pid, 15)
+        except OSError:
+            pass
+    f.unlink(missing_ok=True)
+    return f"portal de citas detenido (PID {pid})"
 
 
 def situacion() -> dict:

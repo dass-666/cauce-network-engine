@@ -637,6 +637,9 @@ class Lab:
                                 "MONITOREO_RESULTADOS_VALIDACION": str(self.d / "informes"),
                                 # E12: la ficha del expediente puede preparar el formulario en el puesto Forms LOCAL
                                 "MONITOREO_FORMS_PUESTO_URL": f"http://127.0.0.1:{self.p['forms']}"})
+        citas = self.datos("portal-citas", "control.token")
+        if citas.exists():                    # E15: portal propio de citas (127.0.0.1:8200) → «Calendario lab» de Monitor
+            env_m["MONITOREO_PORTAL_TOKEN_CONTROL"] = citas.read_text("utf-8").strip()
         revisiones = self.datos("monitor-revisiones.token")
         if revisiones.exists():               # E8b: solo laboratorio; sin el archivo, el centro de revisiones solo muestra
             env_m["MONITOREO_NETWORK_REVISIONES_TOKEN_FILE"] = str(revisiones)
