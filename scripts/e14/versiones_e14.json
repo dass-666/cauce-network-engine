@@ -6,15 +6,15 @@
   },
   "monitor": {
     "repo": "dass-666/cauce-monitor-engine",
-    "commit": "a674e63b3226ddd1f23debcec0a9700f075e05f1",
-    "rama": "claude/project-thread-91e9y6",
+    "commit": "63711aab1ee4ebfb5939299e54e1f5f7a4e39a6c",
+    "rama": "claude/project-thread-3652j9",
     "version": "2.2.2-dev",
     "_nota": "E14: puesto Forms aislado (puerta→lanzamiento), «Estado de Cauce», carrera diario/ancla, respaldo firmado, puesto Forms autenticado."
   },
   "forms": {
     "repo": "dass-666/CAUCE-UNIVERSAL-CONEXION",
-    "commit": "e8f4cc1873e0db4303c6324d7cc289f708c59d97",
-    "rama": "claude/project-thread-91e9y6",
+    "commit": "5a9c571966a48b8113c9a8929fa4998861ba2ae0",
+    "rama": "claude/project-thread-3652j9",
     "version": "0.2.0rc2",
     "_nota": "E14: formularios complejos, URL del perfil dentro de la aprobación, API local con credencial, secreto y reto con Monitor."
   },
