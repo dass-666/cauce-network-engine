@@ -164,7 +164,7 @@ T.url_forms = url_forms
 
 
 def urls() -> dict:
-    return {"Estado de Cauce (Monitor)": f"http://127.0.0.1:{8100 + E.DESPLAZAMIENTO}/#cauce",
+    return {"Cauce · Jornada (Monitor)": f"http://127.0.0.1:{8100 + E.DESPLAZAMIENTO}/#jornada",
             "Forms (puesto)": url_forms(), "Portal propio (trámite ficticio)": f"http://127.0.0.1:{T.PUERTO_PORTAL}/tramite",
             "Portal propio de citas": f"http://127.0.0.1:{PUERTO_CITAS}/cita"}
 
@@ -248,8 +248,7 @@ def iniciar(abrir: bool = True, real: bool = False) -> int:
     E.decir("  Usuario de Monitor: admin (el panel copia la contraseña al portapapeles).")
     if abrir:
         import webbrowser
-        for u in urls().values():
-            webbrowser.open(u)
+        webbrowser.open(next(iter(urls().values())))     # E15: solo Cauce (Jornada); Forms se abre desde Monitor
     return 0
 
 

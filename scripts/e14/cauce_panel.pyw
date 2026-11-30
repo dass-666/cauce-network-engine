@@ -75,7 +75,7 @@ class Panel:
         self.aviso.pack(fill="x")
         self.texto = scrolledtext.ScrolledText(raiz, height=14, font=("Consolas", 9), state="disabled", wrap="word")
         self.texto.pack(fill="both", expand=True, padx=12, pady=(6, 12))
-        self.escribir("Panel de Cauce E14. «Iniciar Cauce» arranca los tres motores y el portal propio.\n")
+        self.escribir("Panel de Cauce E14. «Iniciar Cauce» arranca los tres motores, los portales propios y abre «Jornada».\n")
         raiz.after(200, self.bombear)
         raiz.after(300, self.refrescar)
 
@@ -202,9 +202,9 @@ class Panel:
     def abrir(self) -> None:
         rc, salida = orden("urls", tiempo=60)
         try:
-            for u in json.loads(salida.strip().splitlines()[-1]).values():
-                webbrowser.open(u)
-            self.escribir("Abiertos en el navegador: Estado de Cauce (Monitor), Forms y el portal propio. Usuario de Monitor: admin.")
+            webbrowser.open(next(iter(json.loads(salida.strip().splitlines()[-1]).values())))
+            self.escribir("Cauce abierto en «Jornada». Forms se abre desde Cauce (Estado de Cauce → Abrir Forms). Usuario: admin "
+                          "(«Copiar contraseña»).")
         except (ValueError, IndexError):
             self.escribir("No se pudieron leer las direcciones. ¿Está iniciada?")
 
