@@ -26,6 +26,9 @@ def main() -> None:
     ap.add_argument("--port", type=int, required=True)
     ap.add_argument("--capacidad", type=int, default=100000)
     ap.add_argument("--por-minuto", type=int, default=1000)
+    ap.add_argument("--citas", default=None,
+                    help="E15: dirección LOCAL del portal de citas de laboratorio; sus páginas /cita se sirven también desde "
+                         "aquí (el puerto que ya permite el aislamiento firmado: Forms no necesita otro)")
     ap.add_argument("--registro", default=None,
                     help="archivo JSONL donde se anota cada POST recibido (datos FICTICIOS): sobrevive al reinicio")
     a = ap.parse_args()
@@ -63,13 +66,52 @@ def main() -> None:
                     with open(a.registro, "a", encoding="utf-8") as fh:
                         fh.write(json.dumps(linea, ensure_ascii=False) + "\n")
 
+    def _citas(self, metodo: str) -> bool:
+        """E15: reenvía /cita… al portal de citas LOCAL (127.0.0.1), sin seguir redirecciones (sus rutas son relativas)."""
+        if not a.citas or not (self.path == "/cita" or self.path.startswith(("/cita/", "/cita?"))):
+            return False
+        import urllib.error
+        import urllib.request
+
+        class SinRedireccion(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *args, **kw):
+                return None
+        n = int(self.headers.get("Content-Length") or 0)
+        req = urllib.request.Request(a.citas.rstrip("/") + self.path, data=self.rfile.read(n) if n else None, method=metodo)
+        for k in ("Content-Type", "Cookie", "Accept"):
+            if self.headers.get(k):
+                req.add_header(k, self.headers[k])
+        abrir = urllib.request.build_opener(urllib.request.ProxyHandler({}), SinRedireccion()).open
+        try:
+            r = abrir(req, timeout=20)
+        except urllib.error.HTTPError as e:
+            r = e
+        except OSError:
+            self.send_response(502)
+            self.end_headers()
+            self.wfile.write(b"portal de citas no disponible")
+            return True
+        cuerpo = r.read()
+        self.send_response(getattr(r, "status", None) or r.code)
+        for k, v in r.headers.items():
+            if k.lower() in ("content-type", "set-cookie", "location", "cache-control"):
+                self.send_header(k, v)
+        self.send_header("Content-Length", str(len(cuerpo)))
+        self.end_headers()
+        self.wfile.write(cuerpo)
+        return True
+
     def do_GET(self) -> None:
+        if _citas(self, "GET"):
+            return None
         if self.path.split("?")[0] == "/_lab/e10/recibidos" and self._local():
             with lock:
                 return self._json(200, {"recibidos": list(registro), "sin_token": modo["sin_token"]})
         return get0(self)
 
     def do_POST(self) -> None:
+        if _citas(self, "POST"):
+            return None
         if self.path.split("?")[0] == "/_lab/e10/modo" and self._local():
             try:
                 body = json.loads(self._cuerpo() or b"{}")

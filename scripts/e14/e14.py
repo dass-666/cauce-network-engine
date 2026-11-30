@@ -229,7 +229,8 @@ def iniciar(abrir: bool = True, real: bool = False) -> int:
     py_f = lab / "forms" / ".venv" / bin_ / ("python.exe" if E.WINDOWS else "python")
     log = open(lab / "informes" / "portal_demo.log", "ab")
     p = subprocess.Popen([str(py_f), str(RAIZ / "scripts" / "e10" / "portal_e10.py"), "--forms", str(lab / "forms"),
-                          "--port", str(T.PUERTO_PORTAL), "--registro", str(lab / "informes" / "portal_recepciones.jsonl")],
+                          "--port", str(T.PUERTO_PORTAL), "--registro", str(lab / "informes" / "portal_recepciones.jsonl"),
+                          "--citas", f"http://127.0.0.1:{PUERTO_CITAS}"],
                          cwd=str(lab / "forms"), stdout=log, stderr=log, creationflags=0x00000200 | 0x08000000 if E.WINDOWS else 0,
                          start_new_session=not E.WINDOWS)
     T._pid_portal().write_text(str(p.pid))
