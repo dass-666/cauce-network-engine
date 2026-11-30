@@ -1,13 +1,14 @@
 # Configurar un nuevo portal autorizado desde la interfaz (E14)
 
-Solo laboratorio y datos ficticios. Un portal externo exige **autorización escrita** de su proveedor; sin ella, Cauce
-solo admite direcciones de este equipo (127.0.0.1). La modalidad automática sigue apagada.
+Solo laboratorio y datos ficticios. La modalidad automática sigue apagada. No se piden documentos dentro del programa:
+registrar un dominio es una decisión del administrador.
 
 ## 0. Dominio (solo si el portal no es de este equipo)
-Monitor → **Estado de Cauce → Dominios autorizados**: dominio, referencia de la autorización escrita, «vigente hasta» y el
-documento (el navegador calcula su huella SHA-256; el documento no se sube). Vale para el proxy del puesto aislado, Forms y
-las páginas observadas desde la **próxima apertura del puesto**; al vencer, deja de pasar. Sin autorización no hay forma
-de añadirlo.
+- **Analizar** una página pública (una lectura, solo GET, sin guardar) no necesita registro, si el sitio admite la
+  lectura automática (robots.txt). CAPTCHA, inicio de sesión y 401/403/429 detienen igual.
+- **Observarla u operar** con ella exige registrar su dominio: Monitor → **Estado de Cauce → Dominios autorizados** →
+  escriba el dominio → **Registrar**. Vale para el proxy del puesto aislado, Forms y las páginas observadas desde la
+  próxima apertura del puesto. «Retirar» lo quita.
 
 ## 1. Disponibilidad: «Páginas observadas» (Monitor)
 1. Monitor → Operación → **Páginas observadas** → asistente.
@@ -29,7 +30,7 @@ En la revisión de la atención, **Comprobar con Forms** rellena y verifica el f
 El folio de cita se comprueba con la API del portal y queda en el expediente.
 
 ## 4. Lo que sigue bloqueado a propósito
-- Folio de un portal externo sin API de verificación autorizada: se registra como «declarado por una persona»
+- Folio de un portal externo sin API de verificación: se registra como «declarado por una persona»
   (confirmación asistida), nunca como verificado.
 - Envíos con resultado incierto: no se reenvían hasta que una persona los resuelve.
 - Modalidad automática: apagada.
