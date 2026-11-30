@@ -13,7 +13,7 @@
   },
   "forms": {
     "repo": "dass-666/CAUCE-UNIVERSAL-CONEXION",
-    "commit": "365ae68b5dc6341a5d9838c0392b415b83663a5a",
+    "commit": "b8440cd0817c46c01b8a26f45ceea035584c7f73",
     "rama": "claude/project-thread-3652j9",
     "version": "0.2.0rc2",
     "_nota": "E14: formularios complejos, URL del perfil dentro de la aprobación, API local con credencial, secreto y reto con Monitor."
