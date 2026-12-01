@@ -64,8 +64,10 @@ _USABLE_HEALTH = (Health.HEALTHY, Health.DEGRADED)
 
 class RouteManager:
     def __init__(self, audit: AuditLog, get_connections: Callable[[], list[Connection]],
-                 health_of: Callable[[str], Health]):
+                 health_of: Callable[[str], Health], use_of: Optional[Callable[[str], str]] = None):
         self.audit = audit
+        # E17: uso que el operador permite (automatica | solo_explicita | excluida); ver cauce/gestion.py
+        self.use_of = use_of or (lambda cid: "automatica")
         self.get_connections = get_connections
         self.health_of = health_of
         self._leases: dict[str, Lease] = {}
@@ -78,12 +80,14 @@ class RouteManager:
 
     def is_available(self, conn_id: str) -> bool:
         c = self._conn(conn_id)
-        return bool(c and c.usable and self.health_of(conn_id) in _USABLE_HEALTH)
+        return bool(c and c.usable and self.health_of(conn_id) in _USABLE_HEALTH and self.use_of(conn_id) != "excluida")
 
     def candidates(self, exclude: Optional[str] = None) -> list[Connection]:
         """Conexiones utilizables, priorizando las que NO comparten salida con ``exclude``."""
         excl = self._conn(exclude) if exclude else None
-        cs = [c for c in self.get_connections() if c.id != exclude and self.is_available(c.id)]
+        # E17: una conexión «solo_explicita» nunca se elige por cuenta del motor (ni como alternativa)
+        cs = [c for c in self.get_connections() if c.id != exclude and self.is_available(c.id)
+              and self.use_of(c.id) == "automatica"]
 
         def key(c: Connection):
             same_group = 1 if (excl and c.egress_group and c.egress_group == excl.egress_group) else 0
@@ -113,6 +117,9 @@ class RouteManager:
             c = self._conn(connection_id)
             if not c:
                 raise RouteError("unknown_connection", f"No existe la conexión {connection_id}")
+            if self.use_of(connection_id) == "excluida":
+                raise RouteError("connection_excluded",
+                                 f"La conexión {c.name} está excluida por el operador; no se usa para ninguna operación")
             if not self.is_available(connection_id):
                 raise RouteError("connection_unavailable",
                                  f"La conexión pedida {c.name} no está disponible ({self.health_of(connection_id).value}); no se sustituye en silencio")

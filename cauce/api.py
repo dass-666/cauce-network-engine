@@ -241,6 +241,49 @@ class CauceAPI:
         def diag(req, m, q, body):
             return e.diagnostics()
 
+        # --- E17 · pantalla «Conexiones» (solo admin: muestra IP, adaptadores y operaciones de todos) ---------
+        @r("GET", P + "/management")
+        def management(req, m, q, body):
+            from .vista_gestion import management_view
+            self._only_params(q, ())
+            return management_view(e)
+
+        @r("GET", P + "/capabilities")
+        def caps(req, m, q, body):
+            from .capacidades import capabilities
+            return capabilities(e.mode, e.rotation_enabled, e.watcher.view() if e.watcher else {})
+
+        @r("POST", P + "/discovery/refresh")
+        def rediscover(req, m, q, body):
+            e.refresh("manual")
+            e.health.check_all(force=True)
+            e.update_recovery()
+            return {"connections": len(e.connections()), "found": len(e._all_found), "last": e.last_refresh}
+
+        @r("POST", P + r"/connections/(?P<cid>[\w.:-]+)/policy")
+        def policy(req, m, q, body):
+            extra = sorted(set(body) - {"use", "actor"})
+            if extra:
+                raise ApiError(400, "unsupported_field", f"Campo no admitido: {', '.join(extra)}")
+            return e.set_policy(m["cid"], str(body.get("use") or ""), str(body.get("actor") or "operador"))
+
+        @r("GET", P + "/route-probe")
+        def route_probe(req, m, q, body):
+            self._only_params(q, ("host", "port"))
+            host = q.get("host", [""])[0]
+            try:
+                port = int(q.get("port", ["443"])[0])
+            except ValueError:
+                raise ApiError(400, "invalid_request", "puerto inválido")
+            return e.route_probe(host, port)
+
+        @r("POST", P + r"/operations/interrupted/(?P<tid>tk_[0-9a-f]+)/resolve")
+        def resolve_interrupted(req, m, q, body):
+            try:
+                return e.journal.resolve(m["tid"], str(body.get("actor") or "operador"))
+            except KeyError:
+                raise ApiError(404, "unknown_task", "No hay ninguna tarea interrumpida con ese id")
+
         @r("GET", P + "/connections")
         def conns(req, m, q, body):
             if q.get("refresh", ["0"])[0] == "1":
@@ -368,6 +411,26 @@ class CauceAPI:
                 e.health.check(c)
             return {"connection_id": m["cid"], "state": st}
 
+        @self._route("POST", f"/api/{API_VERSION}/sim/phone/(?P<action>[a-z]+)")
+        def sim_phone(req, m, q, body):
+            """E17 · [SIMULACIÓN] enchufar/desenchufar un teléfono por USB (anclaje) para ver la detección en caliente."""
+            if m["action"] not in ("plug", "unplug"):
+                raise ApiError(400, "invalid_request", "acción: plug | unplug")
+            from .models import Kind
+            from .simulator import SimLink
+            if m["action"] == "plug":
+                sim.plug(SimLink("sim-usb", "SIM Teléfono USB (anclaje)", Kind.TETHER, "192.168.42.129", "192.168.42.1",
+                                 "203.0.113.77", 60, "up", 70.0, mac="02:00:00:00:42:01"))
+            else:
+                sim.unplug("sim-usb")
+            e.audit.record("sim.phone", f"[SIMULACIÓN] teléfono USB: {m['action']}", action=m["action"])
+            e.refresh("aviso_del_sistema")
+            c = e.connection("sim-usb")
+            if c:
+                e.health.check(c)
+            e.update_recovery()
+            return {"action": m["action"]}
+
     def _route_payload(self, lease) -> dict[str, Any]:
         d = lease.to_dict()
         d["bind"] = {"source_ip": lease.local_ip, "source_port": 0,
@@ -445,6 +508,15 @@ class CauceAPI:
                     return self._send(h, 401, "<h1>Cauce</h1><p>Abre el panel con <code>cauce panel</code> "
                                       "(incluye el token de sesión en la URL).</p>".encode("utf-8"), "text/html; charset=utf-8")
                 with open(os.path.join(WEB_DIR, "index.html"), "rb") as fh:
+                    html = fh.read().replace(b"__CAUCE_TOKEN__", self.token.encode())
+                return self._send(h, 200, html, "text/html; charset=utf-8")
+            if method == "GET" and url.path == "/conexiones":
+                # E17: pantalla central de conexiones. Mismo token de sesión (admin) que el panel.
+                t = parse_qs(url.query).get("t", [""])[0]
+                if not hmac.compare_digest(t, self.token):
+                    return self._send(h, 401, "<h1>Cauce</h1><p>Abre «Conexiones» desde el acceso de Cauce "
+                                      "(incluye el token de sesión en la URL).</p>".encode("utf-8"), "text/html; charset=utf-8")
+                with open(os.path.join(WEB_DIR, "conexiones.html"), "rb") as fh:
                     html = fh.read().replace(b"__CAUCE_TOKEN__", self.token.encode())
                 return self._send(h, 200, html, "text/html; charset=utf-8")
             if not url.path.startswith(f"/api/{API_VERSION}/"):

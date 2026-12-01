@@ -39,7 +39,10 @@ DEFAULTS: dict[str, Any] = {
         "include_virtual": False,
         "exclude": [],          # nombres o ids de conexiones que el motor NUNCA usa
         "only": [],             # si no está vacío, solo se gestionan estas
+        "watch": True,          # E17: avisos de Windows al enchufar/desenchufar (solo lectura; modo real)
     },
+    # E17: segundos seguidos sin caídas antes de dar la red por estable tras un corte (mínimo 5)
+    "recovery": {"stabilize_s": 20.0},
     # Seguimiento de sesiones de navegador autorizadas (solo estado; ver cauce/sessions.py)
     "sessions": {"max": 2, "heartbeat_timeout_s": 30.0, "persist": True, "restore_max_age_s": 3600.0},
     "egress_check_url": None,   # URL propia que devuelve la IP pública (opcional)

@@ -21,6 +21,8 @@ en Windows 11, con una **API versionada solo en 127.0.0.1** para que otras aplic
 > expresamente pendiente**: solo se ha probado con el simulador y con sockets en loopback.
 > Ver [docs/LIMITACIONES.md](docs/LIMITACIONES.md). Plan de integración futura (propuesta): [docs/PLAN_INTEGRACION_ECOSISTEMA_CAUCE.md](docs/PLAN_INTEGRACION_ECOSISTEMA_CAUCE.md). Inventario de la API y contrato de solo lectura (propuesta): [docs/CONTRATO_SOLO_LECTURA.md](docs/CONTRATO_SOLO_LECTURA.md). Seguimiento de sesiones de navegador para Monitor y Forms (simulado): [docs/SESIONES_NAVEGADOR.md](docs/SESIONES_NAVEGADOR.md).
 
+> **E17 · Gestión de conexiones**: pantalla «Conexiones» (`/conexiones`), detección inmediata de interfaces físicas, uso por conexión, enlace de cada operación, recuperación segura e incidentes, y qué es real y qué simulado: [docs/GESTION_CONEXIONES.md](docs/GESTION_CONEXIONES.md).
+
 ## Inicio rápido
 
 ```bash

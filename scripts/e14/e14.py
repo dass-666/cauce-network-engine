@@ -261,6 +261,23 @@ def iniciar(abrir: bool = True, real: bool = False) -> int:
     return 0
 
 
+def abrir_conexiones() -> int:
+    """E17: abre la pantalla «Conexiones» de Network Engine con su credencial de sesión, sin imprimirla."""
+    d = E.e10_lab() / "datos" / "network-engine"
+    try:
+        port = int(json.loads((d / "api.json").read_text("utf-8"))["port"])
+        sys.path.insert(0, str(E.e10_lab() / "network-engine"))
+        from cauce.secrets_store import read_secret
+        token = read_secret(str(d / "api.token"))
+    except (OSError, ValueError, KeyError, RuntimeError):
+        E.decir("Network Engine no está en marcha: inicia E14 primero.")
+        return 2
+    import webbrowser
+    webbrowser.open(f"http://127.0.0.1:{port}/conexiones?t={token}")
+    E.decir("Pantalla «Conexiones» abierta en el navegador (interfaces, uso por Cauce, enlace de cada operación, incidentes).")
+    return 0
+
+
 def detener(forzar: bool = False) -> int:
     modo_aislado()
     rc = E.lab_py("detener", *(["--forzar"] if forzar else []))
@@ -601,6 +618,8 @@ def main(argv=None) -> int:
         modo_aislado()
         print(json.dumps(urls(), ensure_ascii=False))
         return 0
+    if cmd == "conexiones":
+        return abrir_conexiones()
     if cmd == "acceso":
         return acceso_directo()
     if cmd == "panel":

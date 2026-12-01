@@ -66,7 +66,7 @@ class Panel:
         self.botones = {}
         for nombre, texto, fn in (("iniciar", "Iniciar Cauce", self.iniciar), ("real", "Iniciar (mediciones reales)", self.iniciar_real),
                                   ("detener", "Detener todo", self.detener),
-                                  ("abrir", "Abrir Cauce", self.abrir), ("clave", "Copiar contraseña", self.clave),
+                                  ("abrir", "Abrir Cauce", self.abrir), ("conex", "Conexiones", self.conexiones), ("clave", "Copiar contraseña", self.clave),
                                   ("diag", "Diagnóstico", self.diagnostico), ("resp", "Respaldar datos", self.respaldar), ("fis", "Prueba física", self.fisica)):
             b = ttk.Button(bot, text=texto, command=fn)
             b.pack(side="left", padx=(0, 6), pady=6)
@@ -207,6 +207,9 @@ class Panel:
                           "(«Copiar contraseña»).")
         except (ValueError, IndexError):
             self.escribir("No se pudieron leer las direcciones. ¿Está iniciada?")
+
+    def conexiones(self) -> None:
+        self.en_segundo_plano("Abriendo «Conexiones» (Network Engine)", "conexiones")
 
     def clave(self) -> None:
         self.en_segundo_plano("Contraseña de Monitor al portapapeles (no se muestra)", "clave")

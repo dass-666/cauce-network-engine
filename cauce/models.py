@@ -65,6 +65,10 @@ class Connection:
     independence: Independence = Independence.UNKNOWN
     egress_group: Optional[str] = None     # conexiones con el mismo grupo comparten salida
     source: str = "unknown"                # windows | linux | simulated
+    # E17 · detección de interfaces físicas (solo lectura; None = el proveedor no lo informa)
+    bus: Optional[str] = None              # pci | usb | bluetooth | software | otro
+    physical: Optional[bool] = None        # hay hardware detrás (tarjeta, adaptador USB, teléfono)
+    media_connected: Optional[bool] = None  # cable/red asociada (Windows MediaConnectionState)
 
     @property
     def primary_ip(self) -> Optional[str]:

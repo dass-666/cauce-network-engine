@@ -61,7 +61,7 @@ simulador · **Sin verificar** = implementado pero nunca ejecutado en el entorno
    compartir infraestructura aguas arriba; no es detectable desde el equipo.
 7. **Rotación** solo reasigna leases entre pasos, nunca a mitad de una petición. Mínimo 10 s y máximo
    60 cambios/hora, no configurables por debajo.
-8. **Estado en memoria.** Tareas y leases no sobreviven a un reinicio del motor (la auditoría sí).
+8. **Estado en memoria.** Leases no sobreviven a un reinicio del motor (la auditoría sí). E17: las tareas a medias sí quedan anotadas (`diario_tareas.json`) y aparecen como interrumpidas, sin relanzarse; ver [GESTION_CONEXIONES.md](GESTION_CONEXIONES.md).
 9. **Un solo usuario de Windows.** El token protege frente a otros usuarios locales del mismo equipo; el
    panel lleva el token en la URL (queda en el historial del navegador local).
 10. **Destinos de diagnóstico por defecto** (`1.1.1.1:443`, `9.9.9.9:443`): solo se abre y cierra una

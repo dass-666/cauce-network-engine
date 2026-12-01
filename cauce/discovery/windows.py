@@ -22,7 +22,7 @@ from ..models import Connection, Kind, LinkState
 
 PS_BODY = r"""
 $ErrorActionPreference = 'Stop'
-$adapters = @(Get-NetAdapter -IncludeHidden:$false | Select-Object Name, InterfaceDescription, ifIndex, Status, MacAddress, LinkSpeed, MediaType, PhysicalMediaType, NdisPhysicalMedium, Virtual, HardwareInterface)
+$adapters = @(Get-NetAdapter -IncludeHidden:$false | Select-Object Name, InterfaceDescription, ifIndex, Status, MacAddress, LinkSpeed, MediaType, PhysicalMediaType, NdisPhysicalMedium, Virtual, HardwareInterface, PnPDeviceID, ConnectorPresent, MediaConnectionState)
 $addresses = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object InterfaceIndex, IPAddress, PrefixLength, PrefixOrigin, AddressState)
 $routes = @(Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Select-Object ifIndex, NextHop, RouteMetric)
 $ipif = @(Get-NetIPInterface -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object ifIndex, InterfaceMetric, ConnectionState)
@@ -70,10 +70,44 @@ def _as_list(v: Any) -> list[dict[str, Any]]:
     return list(v)
 
 
+def bus_of(adapter: dict[str, Any]) -> Optional[str]:
+    """Bus del dispositivo según su identificador PnP (E17). USB = adaptador o teléfono enchufado por USB."""
+    pnp = str(adapter.get("PnPDeviceID") or "").upper()
+    if not pnp:
+        return None
+    if pnp.startswith("USB\\"):
+        return "usb"
+    if pnp.startswith(("PCI\\", "ACPI\\")):
+        return "pci"
+    if pnp.startswith(("BTH\\", "BTHENUM\\")):
+        return "bluetooth"
+    if pnp.startswith(("SWD\\", "ROOT\\", "{")):
+        return "software"
+    return "otro"
+
+
+def _media_connected(v: Any) -> Optional[bool]:
+    # MediaConnectionState: 0 Unknown, 1 Connected, 2 Disconnected (ConvertTo-Json puede dar número o texto)
+    s = str(v if v is not None else "").strip().lower()
+    if s in ("1", "connected"):
+        return True
+    if s in ("2", "disconnected"):
+        return False
+    return None
+
+
 def classify(adapter: dict[str, Any]) -> tuple[Kind, bool]:
     """Devuelve (tipo, es_virtual) a partir de un objeto de Get-NetAdapter."""
     desc = f"{adapter.get('Name', '')} {adapter.get('InterfaceDescription', '')}".lower()
     virtual = bool(adapter.get("Virtual")) or adapter.get("HardwareInterface") is False
+    bus = bus_of(adapter)
+    if bus == "bluetooth" and adapter.get("NdisPhysicalMedium") == 10:
+        # E17: la red personal Bluetooth (anclaje a un teléfono) Windows la publica como «no hardware», pero detrás
+        # hay una radio y un teléfono reales. Antes quedaba excluida como virtual y nunca se podía usar.
+        return Kind.TETHER, False
+    if bus == "usb" and not any(h in desc for h in _VPN_HINTS + _VIRTUAL_HINTS):
+        # Teléfono por USB (RNDIS/NCM) o adaptador Ethernet USB: siempre hardware enchufado
+        virtual = False
     if any(h in desc for h in _GUEST_NIC_HINTS):
         # Tarjeta de red de un Windows que corre DENTRO de una máquina virtual: para ese
         # Windows es su salida real (hallado en la CI de GitHub, Windows Server en Azure).
@@ -168,6 +202,9 @@ def parse(payload: dict[str, Any]) -> list[Connection]:
             route_metric=metric,
             is_virtual=virtual,
             source="windows",
+            bus=bus_of(ad),
+            physical=(not virtual) and bus_of(ad) not in ("software",),
+            media_connected=_media_connected(ad.get("MediaConnectionState")),
         ))
     return out
 

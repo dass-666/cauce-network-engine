@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conexiones · Cauce</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2430; --muted:#5d6878; --line:#dde2e8; --ok:#1f7a4a; --okbg:#e6f4ec;
+          --warn:#8a5a00; --warnbg:#fff4dc; --bad:#a3261f; --badbg:#fde8e6; --info:#1d4f91; --infobg:#e7effa; --sim:#6b3fa0; --simbg:#f1e9fb; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:#16202e; color:#fff; padding:14px 22px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0 12px 0 0; font-weight:600; }
+  .pill { display:inline-block; padding:2px 9px; border-radius:99px; font-size:12px; font-weight:600; background:#ffffff22; }
+  .pill.sim { background:var(--simbg); color:var(--sim); } .pill.real { background:var(--okbg); color:var(--ok); }
+  main { max-width:1280px; margin:0 auto; padding:18px 22px 60px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:16px; }
+  h2 { font-size:15px; margin:0 0 10px; } h3 { font-size:14px; margin:0 0 4px; }
+  small, .muted { color:var(--muted); }
+  table { width:100%; border-collapse:collapse; } th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; color:var(--muted); font-weight:600; }
+  button, select, input { font:inherit; } button { padding:5px 11px; border:1px solid #b9c2cd; background:#fff; border-radius:6px; cursor:pointer; }
+  button:hover { background:#eef2f6; } button.primary { background:#1d4f91; color:#fff; border-color:#1d4f91; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(290px,1fr)); gap:12px; }
+  .card { border:1px solid var(--line); border-radius:9px; padding:12px; background:#fff; display:flex; flex-direction:column; gap:6px; }
+  .card.empty { background:#fafbfc; border-style:dashed; }
+  .tag { display:inline-block; padding:1px 7px; border-radius:5px; font-size:12px; font-weight:600; margin-right:4px; }
+  .ok { background:var(--okbg); color:var(--ok); } .warn { background:var(--warnbg); color:var(--warn); }
+  .bad { background:var(--badbg); color:var(--bad); } .info { background:var(--infobg); color:var(--info); }
+  .simc { background:var(--simbg); color:var(--sim); } .gray { background:#eceff3; color:#4a5463; }
+  .banner { border-radius:10px; padding:12px 16px; margin-bottom:16px; display:flex; gap:16px; align-items:center; flex-wrap:wrap; border:1px solid var(--line); }
+  .banner b { font-size:16px; }
+  .kv { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; font-size:13px; }
+  .kv span:nth-child(odd) { color:var(--muted); }
+  .twocol { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .box { border:1px solid var(--line); border-radius:7px; padding:6px 8px; font-size:13px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  #toast { position:fixed; bottom:18px; right:18px; background:#16202e; color:#fff; padding:10px 14px; border-radius:8px; display:none; max-width:420px; }
+  details summary { cursor:pointer; color:var(--info); }
+  .simbar { background:var(--simbg); border:1px dashed var(--sim); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Conexiones</h1>
+  <span id="mode" class="pill">…</span>
+  <span id="watch" class="pill"></span>
+  <span id="last" class="pill"></span>
+  <span style="flex:1"></span>
+  <button id="btnDetect" class="primary" onclick="detect()">Detectar ahora</button>
+</header>
+<main>
+  <div id="banner" class="banner"></div>
+
+  <section id="simbar" class="simbar" style="display:none">
+    <h2>Controles de SIMULACIÓN (enlaces ficticios; no es prueba de hardware)</h2>
+    <div id="simctl" class="row"></div>
+  </section>
+
+  <section>
+    <h2>Interfaces físicas</h2>
+    <p class="muted" style="margin-top:-4px">Cauce las detecta solo (Windows avisa al enchufar o quitar algo). Aquí decides para qué puede usarlas Cauce;
+      Windows no se toca.</p>
+    <div id="phys" class="grid"></div>
+    <details style="margin-top:10px"><summary id="otherSum">Otras interfaces (virtuales y VPN)</summary>
+      <table><thead><tr><th>Interfaz</th><th>Tipo</th><th>Estado</th><th>Por qué no la usa el motor</th></tr></thead><tbody id="others"></tbody></table>
+    </details>
+  </section>
+
+  <section>
+    <h2>Operaciones y enlace que usa cada una</h2>
+    <div id="egress" class="muted" style="margin:-4px 0 8px"></div>
+    <table><thead><tr><th>Operación</th><th>Enlace que usa</th><th>Estado</th><th>¿Volvió la conexión?</th><th>¿Se conservó la sesión?</th></tr></thead>
+      <tbody id="ops"></tbody></table>
+  </section>
+
+  <section>
+    <h2>Recuperación e incidentes</h2>
+    <div id="incidents"></div>
+    <div id="interrupted"></div>
+  </section>
+
+  <section>
+    <h2>¿Por dónde saldría una operación?</h2>
+    <div class="row">
+      <input id="probeHost" value="github.com" size="28" aria-label="Destino">
+      <input id="probePort" value="443" size="5" aria-label="Puerto">
+      <button onclick="probe()">Consultar a Windows</button>
+      <small>No envía nada al destino (solo pregunta la ruta al sistema; un nombre se resuelve con el DNS).</small>
+    </div>
+    <div id="probeOut" style="margin-top:8px"></div>
+  </section>
+
+  <section>
+    <h2>Qué hace Network Engine de verdad y qué solo simula</h2>
+    <table><thead><tr><th>Capacidad</th><th>Estado</th><th>Evidencia</th><th>Falta</th></tr></thead><tbody id="caps"></tbody></table>
+    <ul id="guar" class="muted" style="margin:10px 0 0 18px; padding:0"></ul>
+  </section>
+</main>
+<div id="toast" role="status"></div>
+<script>
+const TOKEN = "__CAUCE_TOKEN__";
+const H = { "Authorization": "Bearer " + TOKEN, "Content-Type": "application/json" };
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let LAST = null;
+async function api(method, path, body) {
+  const r = await fetch("/api/v1" + path, { method, headers: H, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const m = (j.error && j.error.message) || ("HTTP " + r.status); toast(m); throw new Error(m); }
+  return j;
+}
+function toast(m) { const t = document.getElementById("toast"); t.textContent = m; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 5000); }
+const ago = s => s == null ? "—" : s < 60 ? `hace ${Math.round(s)} s` : s < 3600 ? `hace ${Math.round(s/60)} min` : `hace ${Math.round(s/3600)} h`;
+const VERD = { ok:["ok","Funciona"], degradada:["warn","Degradada"], sin_internet:["bad","Sin internet"], sin_enlace:["gray","Sin enlace"],
+  sin_ip:["warn","Sin IP"], midiendo:["info","Midiendo"], desactivada:["gray","Desactivada"], no_gestionada:["gray","No gestionada"] };
+const PHASE = {
+  estable:["ok","Red estable","Las operaciones pueden empezar con normalidad."],
+  sin_mediciones:["info","Midiendo","El motor acaba de arrancar y aún no tiene mediciones."],
+  conmutada:["warn","Una conexión en uso cayó","Las operaciones del motor pasan a otra conexión permitida. No se empieza ningún envío no idempotente hasta que la red se estabilice."],
+  sin_conexion:["bad","Sin conexión","Ninguna conexión funciona. Nada se envía ni se reenvía; lo que estaba a medias queda para revisión."],
+  estabilizando:["warn","Conexión recuperada, estabilizando","Ha vuelto la conexión. Se espera a que siga estable antes de permitir envíos no idempotentes. Recuperar la conexión NO confirma las sesiones: cada una lo confirma con su propio latido."],
+};
+const USE = { automatica:"Automática", solo_explicita:"Solo si se pide", excluida:"Excluida" };
+const CAPST = { real_medida:["ok","Real (medida)"], real_sin_hardware:["info","Real, sin prueba física"], simulada:["simc","Simulada"],
+  no_implementada:["gray","No implementada"], apagada:["warn","Apagada a propósito"] };
+const CONT_C = { sin_cortes:["gray","Sin cortes"], caida:["bad","Caída"], recuperada:["ok","Recuperada"] };
+const CONT_S = { sin_cortes:["gray","Sin cortes"], en_espera:["warn","En espera"], conservada:["ok","Conservada (confirmada)"],
+  sin_confirmar:["warn","Sin confirmar"], requiere_revision:["bad","Requiere revisión"], perdida:["bad","Perdida"] };
+const tag = (pair, extra="") => `<span class="tag ${pair[0]}" ${extra}>${esc(pair[1])}</span>`;
+
+function connCard(c) {
+  const v = VERD[c.verdict] || ["gray", c.verdict]; const h = c.health || {};
+  const bus = c.bus ? ({usb:"USB", pci:"interna", bluetooth:"Bluetooth", software:"software"}[c.bus] || c.bus) : "";
+  return `<div class="card" data-conn="${esc(c.id)}">
+    <div class="row"><h3 style="flex:1">${esc(c.kind_label)} · ${esc(c.name)}</h3>${tag(v)}</div>
+    <small>${esc(c.description)}${bus ? " · " + esc(bus) : ""}</small>
+    <div class="kv"><span>Estado</span><span>${esc(c.verdict_text || "—")}</span>
+      <span>IP</span><span>${esc(c.ipv4.join(", ") || "—")}${c.gateway ? " · puerta " + esc(c.gateway) : ""}</span>
+      <span>Latencia</span><span>${h.avg_latency_ms != null ? esc(h.avg_latency_ms) + " ms" : "—"}${h.availability_pct != null ? " · " + esc(h.availability_pct) + " % disponible" : ""}</span>
+      <span>En uso</span><span>${c.system_egress ? '<span class="tag info">Salida de Windows</span>' : ""}${c.operations ? esc(c.operations) + " ruta(s) del motor" : (c.system_egress ? "" : "—")}${c.operator_preferred ? ' <span class="tag ok">Preferida</span>' : ""}</span>
+    </div>
+    <div class="row"><label>Uso por Cauce
+      <select onchange="setUse('${esc(c.id)}', this.value)" ${c.managed ? "" : "disabled"} aria-label="Uso por Cauce de ${esc(c.name)}">
+      ${Object.entries(USE).map(([k, t]) => `<option value="${k}" ${c.use === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      <button onclick="check('${esc(c.id)}')" ${c.managed ? "" : "disabled"}>Probar</button></div>
+  </div>`;
+}
+function emptyCard(title, text) { return `<div class="card empty"><h3>${esc(title)}</h3><small>${esc(text)}</small></div>`; }
+
+function render(d) {
+  LAST = d;
+  const sim = d.simulated;
+  const m = document.getElementById("mode"); m.textContent = sim ? "SIMULACIÓN · enlaces ficticios" : "Modo real · interfaces de este equipo"; m.className = "pill " + (sim ? "sim" : "real");
+  const w = d.detection.watcher || {};
+  document.getElementById("watch").textContent = w.available ? `Avisos de Windows activos (${w.signals || 0})` : `Detección cada ${d.detection.periodic_s} s` + (sim ? "" : " (sin avisos)");
+  const L = d.detection.last || {};
+  const why = {arranque:"al arrancar", periodica:"periódica", aviso_del_sistema:"aviso del sistema", manual:"manual"}[L.reason] || L.reason || "";
+  document.getElementById("last").textContent = `Última detección ${ago(d.detection.last_age_s)}${why ? " · " + why : ""}${L.duration_ms != null ? " · " + L.duration_ms + " ms" : ""}`;
+
+  // fase de recuperación
+  const r = d.recovery; const ph = PHASE[r.phase] || ["gray", r.phase, ""];
+  const cls = {ok:"var(--okbg)", warn:"var(--warnbg)", bad:"var(--badbg)", info:"var(--infobg)"}[ph[0]] || "#eee";
+  document.getElementById("banner").style.background = cls;
+  document.getElementById("banner").innerHTML = `<div><b>${esc(ph[1])}</b>${r.stable_in_s != null ? ` · estable en ${esc(r.stable_in_s)} s` : ""}<br><span>${esc(ph[2])}</span></div>
+    <span style="flex:1"></span>
+    <div>${r.unsafe_operations_allowed ? tag(["ok","Envíos no idempotentes: permitidos"]) : tag(["bad","Envíos no idempotentes: en espera"])}
+    ${r.current ? tag(["warn","Incidente " + r.current.id]) : ""}${d.detection.error ? tag(["bad","Detección: " + d.detection.error]) : ""}</div>`;
+
+  // interfaces
+  const phys = d.connections.filter(c => !c.is_virtual || c.physical);
+  const other = d.connections.filter(c => !phys.includes(c));
+  const has = k => phys.some(c => c.kind === k);
+  let cards = phys.map(connCard);
+  if (!has("wifi")) cards.push(emptyCard("Wi‑Fi", "No se detecta ningún adaptador Wi‑Fi."));
+  if (!has("ethernet")) cards.push(emptyCard("Ethernet", "No se detecta ningún adaptador Ethernet (con o sin cable)."));
+  if (!phys.some(c => c.kind === "tether" && c.bus === "usb")) cards.push(emptyCard("Teléfono por USB (anclaje)",
+    "Ningún teléfono compartiendo datos por USB. Al enchufarlo en modo «Módem USB» aparece aquí en segundos, sin reiniciar nada."));
+  document.getElementById("phys").innerHTML = cards.join("");
+  document.getElementById("otherSum").textContent = `Otras interfaces (virtuales y VPN): ${other.length}`;
+  document.getElementById("others").innerHTML = other.map(c => `<tr><td><b>${esc(c.name)}</b><br><small>${esc(c.description)}</small></td>
+    <td>${esc(c.kind_label)}</td><td>${esc(c.link)}${c.ipv4.length ? "<br><small>" + esc(c.ipv4.join(", ")) + "</small>" : ""}</td><td><small>${esc(c.not_managed_reason || "")}</small></td></tr>`).join("") || `<tr><td colspan=4 class="muted">Ninguna</td></tr>`;
+
+  // salida y operaciones
+  const eg = d.system_egress || {};
+  document.getElementById("egress").innerHTML = `Salida predeterminada de Windows hacia internet: <b>${esc((eg.connection || {}).name || "ninguna")}</b>
+    ${eg.local_ip ? "(" + esc(eg.local_ip) + ")" : ""} · <small>${esc(eg.note || "")}</small>`;
+  const rows = [];
+  const contCells = c => c ? `<td>${tag(CONT_C[c.connection] || ["gray", c.connection])}${c.back_age_s != null ? `<br><small>volvió ${ago(c.back_age_s)}</small>` : ""}</td>
+      <td>${tag(CONT_S[c.session] || ["gray", c.session], `data-sess="${esc(c.session)}"`)}<br><small>${esc(c.explanation)}</small></td>` : "<td>—</td><td>—</td>";
+  for (const s of d.operations.sessions) {
+    const st = s.requires_human ? ["bad", "Requiere revisión"] : (s.operation === "in_progress" ? ["warn", "Envío en curso"] : ["gray", "Sin envío en curso"]);
+    rows.push(`<tr data-op="session"><td><b>Sesión de navegador · ${esc(s.label)}</b><br><small>${esc(s.owner)} · ${esc(s.phase)}</small></td>
+      <td><b>${esc(s.link.name || "—")}</b><br><small>${esc(s.link.how)}; elige ${esc(s.link.chosen_by)}</small>${s.egress_note ? `<br><span class="tag warn">${esc(s.egress_note)}</span>` : ""}</td>
+      <td>${tag(st)}${s.requires_human ? `<br><small>${esc(s.human_reason || "")}</small><br><button onclick="resolveSession('${esc(s.id)}')">Revisado por una persona</button>` : ""}</td>${contCells(s.continuity)}</tr>`);
+  }
+  for (const t of d.operations.tasks.filter(t => t.active || d.operations.tasks.length < 6)) {
+    const sw = t.switches.length ? `<br><small>cambió de enlace ${t.switches.length} vez/veces: ${esc(t.switches.map(x => x.from + "→" + x.to).join(", "))}</small>` : "";
+    rows.push(`<tr data-op="task"><td><b>Tarea del motor · ${esc(t.name)}</b><br><small>${esc(t.owner)} · paso ${t.step}/${t.total}</small></td>
+      <td><b>${esc(t.connection_name || t.connection_id)}</b><br><small>elige Cauce (IP de origen ${esc(t.local_ip || "—")})</small>${sw}</td>
+      <td>${tag(t.active ? ["info", t.state] : ["gray", t.state])}<br><small>${esc(t.reason || "")}</small></td>
+      <td><small>${t.switches.length ? "Conmutada a otro enlace" : "—"}</small></td><td><small>${t.switches.length ? "Otra IP de origen: el servidor ve otro cliente" : "No aplica"}</small></td></tr>`);
+  }
+  for (const l of d.operations.leases) {
+    rows.push(`<tr data-op="lease"><td><b>Ruta pedida · ${esc(l.purpose)}</b><br><small>${esc(l.owner)}</small></td>
+      <td><b>${esc(l.connection_name || l.connection_id)}</b><br><small>${esc(l.chosen_by)} · ${esc(l.local_ip || "")}</small></td>
+      <td>${tag(["info", l.explicit ? "Conexión pedida" : "Elegida por Cauce"])}</td><td>—</td><td><small>No aplica</small></td></tr>`);
+  }
+  document.getElementById("ops").innerHTML = rows.join("") || `<tr><td colspan=5 class="muted">No hay operaciones en curso. Las sesiones de Forms aparecen aquí en cuanto Forms se registra.</td></tr>`;
+
+  // incidentes
+  const incs = r.recent || [];
+  document.getElementById("incidents").innerHTML = incs.length ? `<table><thead><tr><th>Incidente</th><th>Qué se perdió</th><th>Duración</th><th>Operaciones afectadas y qué se hizo</th><th>Resultado</th></tr></thead><tbody>${
+    incs.map(i => `<tr><td><b>${esc(i.id)}</b><br><small>${new Date(i.opened_at * 1000).toLocaleString()}</small></td>
+      <td>${esc(i.cause === "sin_conexion" ? "Toda la conectividad" : "Una conexión en uso")}<br><small>${esc(i.lost.map(x => x.name).join(", "))}</small></td>
+      <td>${i.closed_at ? Math.round(i.closed_at - i.opened_at) + " s" : "en curso"}${i.flaps ? `<br><small>${i.flaps} recaída(s)</small>` : ""}</td>
+      <td>${i.operations.length ? i.operations.map(o => `<div><b>${esc(o.label || o.id)}</b> ${o.requires_human ? tag(["bad","revisión"]) : ""}<br><small>${esc(o.action || "")}</small></div>`).join("") : '<small class="muted">Ninguna</small>'}</td>
+      <td>${i.closed_at ? tag(i.outcome === "recuperada" ? ["ok","Recuperada"] : ["warn", i.outcome]) : tag(["bad","Abierto"])}<br><small>${esc(i.outcome_text || "")}</small></td></tr>`).join("")
+  }</tbody></table>` : `<p class="muted">Sin incidentes registrados. Si se pierde la conexión, aquí quedará qué operaciones estaban en curso y qué se hizo con cada una (se guarda en disco).</p>`;
+  const it = d.operations.interrupted_tasks || [];
+  document.getElementById("interrupted").innerHTML = it.length ? `<h3 style="margin-top:12px">Tareas interrumpidas por un reinicio del motor</h3><table><tbody>${
+    it.map(t => `<tr><td><b>${esc(t.name)}</b><br><small>${esc(t.id)}</small></td><td><small>${esc(t.advice)}</small></td>
+      <td>${t.resolved ? tag(["ok","Revisada"]) : `<button onclick="resolveTask('${esc(t.id)}')">Marcar revisada</button>`}</td></tr>`).join("")}</tbody></table>` : "";
+
+  // capacidades
+  document.getElementById("caps").innerHTML = d.capabilities.map(c => `<tr><td><b>${esc(c.nombre)}</b>${c.en_esta_ejecucion ? `<br>${tag(["simc", c.en_esta_ejecucion])}` : ""}</td>
+    <td>${tag(CAPST[c.estado] || ["gray", c.estado])}</td><td><small>${esc(c.evidencia)}</small></td><td><small>${esc(c.falta || "—")}</small></td></tr>`).join("");
+  document.getElementById("guar").innerHTML = d.guarantees.map(g => `<li>${esc(g)}</li>`).join("");
+
+  // simulación
+  const sb = document.getElementById("simbar"); sb.style.display = sim ? "" : "none";
+  if (sim) {
+    document.getElementById("simctl").innerHTML = d.connections.filter(c => c.id.startsWith("sim-") && c.id !== "sim-usb").map(c =>
+      `<span><b>${esc(c.name)}</b> <button onclick="simState('${c.id}','up')">funciona</button><button onclick="simState('${c.id}','down')">sin internet</button><button onclick="simState('${c.id}','disconnected')">desconectada</button></span>`).join(" ")
+      + ` <button onclick="simPhone('plug')">Enchufar teléfono USB</button><button onclick="simPhone('unplug')">Desenchufar teléfono</button>`;
+  }
+}
+async function refresh() { try { render(await api("GET", "/management")); } catch (e) { /* ya avisado */ } }
+async function detect() { const b = document.getElementById("btnDetect"); b.disabled = true; try { const r = await api("POST", "/discovery/refresh", {}); toast(`Detección hecha: ${r.found} interfaces en ${r.last.duration_ms} ms`); } finally { b.disabled = false; refresh(); } }
+async function setUse(id, use) { const r = await api("POST", `/connections/${encodeURIComponent(id)}/policy`, { use, actor: "pantalla Conexiones" });
+  toast(`Uso cambiado a «${USE[use]}»` + (r.leases_moved ? ` · ${r.leases_moved} ruta(s) movidas` : "") + (r.leases_without_alternative ? ` · ${r.leases_without_alternative} sin alternativa` : "")); refresh(); }
+async function check(id) { const r = await api("POST", `/connections/${encodeURIComponent(id)}/check`, {}); toast(`Prueba: ${r.state || (r.health && r.health.state) || "hecha"}`); refresh(); }
+async function probe() {
+  const out = document.getElementById("probeOut");
+  try {
+    const r = await api("GET", `/route-probe?host=${encodeURIComponent(document.getElementById("probeHost").value)}&port=${encodeURIComponent(document.getElementById("probePort").value)}`);
+    const k = {loopback:["ok","Local"], connection:["info","Interfaz física"], vpn_or_virtual:["warn","VPN o virtual"], no_route:["bad","Sin ruta"], unresolved:["bad","Sin resolver"], unknown_interface:["warn","Desconocida"]}[r.kind] || ["gray", r.kind];
+    out.innerHTML = `${tag(k)} <b>${esc((r.connection || {}).name || (r.kind === "loopback" ? "Este equipo (127.0.0.1)" : "—"))}</b>
+      ${r.ip ? " · destino " + esc(r.ip) : ""}${r.local_ip ? " · IP de origen " + esc(r.local_ip) : ""}${r.simulated ? " " + tag(["simc","SIMULACIÓN"]) : ""}<br><small>${esc(r.note)}</small>`;
+  } catch (e) { out.textContent = e.message; }
+}
+async function resolveSession(id) { await api("POST", `/sessions/${id}/resolve`, { note: "revisado desde la pantalla Conexiones" }); refresh(); }
+async function resolveTask(id) { await api("POST", `/operations/interrupted/${id}/resolve`, { actor: "pantalla Conexiones" }); refresh(); }
+async function simState(id, st) { await api("POST", `/sim/connections/${id}/state`, { state: st }); refresh(); }
+async function simPhone(a) { await api("POST", `/sim/phone/${a}`, {}); refresh(); }
+refresh(); setInterval(refresh, 2000);
+</script>
+</body>
+</html>
