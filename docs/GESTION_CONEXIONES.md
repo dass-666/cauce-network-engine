@@ -19,7 +19,7 @@ La misma tabla se ve en la pantalla (`GET /api/v1/capabilities`, fuente `cauce/c
 | Ruta propia por operación del motor (lease) | Real **sin prueba física** | bind a IP de origen; probado en loopback y con una sola salida |
 | Conmutación automática entre dos proveedores | **Simulada** | simulador; falta hardware con dos salidas |
 | Llevar el navegador de Forms por un enlace | **No implementada** (a propósito) | el navegador usa la ruta de Windows; el motor la mide y la muestra |
-| Seguimiento de sesiones de Forms | **Real, medida** | latidos de Forms en E14 |
+| Seguimiento de sesiones de Forms | **Real, medida** con Forms sin aislar | **Hallazgo E17**: el Forms AISLADO de E14 no se registra (Monitor no le pasa `CAUCE_NE_SESSION_TOKEN_FILE`); hoy sus envíos no aparecen en la pantalla. Arreglarlo exige tocar Monitor |
 | Rotación | **Apagada** en modo real | nunca para sortear límites; 429/403 detiene |
 | Routers MikroTik/OpenWrt | **Simulada** | transportes ficticios |
 | IP pública / independencia de proveedor | Real **sin servidor propio** | `egress_check_url` sin configurar |

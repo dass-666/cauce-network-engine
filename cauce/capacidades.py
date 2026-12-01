@@ -50,9 +50,10 @@ CAPABILITIES: list[dict[str, str]] = [
      "falta": "Exigiría un proxy o un controlador de red: fuera de alcance y con más riesgo."},
     {"id": "sesiones", "nombre": "Seguimiento de las sesiones de Forms (latidos, cortes, revisión humana)",
      "estado": "real_medida",
-     "evidencia": "Forms de E14 registra su sesión y late cada 7 s. Una operación en curso durante un corte o un "
-                  "reinicio queda en revisión humana; nunca se reenvía.",
-     "falta": ""},
+     "evidencia": "Medido con Forms sin aislar (E10–E13) y con un dueño de prueba en E17: una operación en curso "
+                  "durante un corte o un reinicio queda en revisión humana; nunca se reenvía.",
+     "falta": "El Forms AISLADO de E14 no se registra en el motor: Monitor (congelado) no le pasa la credencial "
+              "de sesión. Hasta cambiar eso, sus envíos no aparecen en esta pantalla."},
     {"id": "continuidad_sesion", "nombre": "Distinguir «volvió la conexión» de «se conservó la sesión»",
      "estado": "real_medida",
      "evidencia": "E17: la sesión solo cuenta como conservada con un latido «ok» de su dueño POSTERIOR a la vuelta. "
