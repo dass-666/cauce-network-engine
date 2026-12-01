@@ -496,3 +496,41 @@ class EnlaceComprobadoTest(unittest.TestCase):
         eng.health.check(eng.connection("sim-a"))
         link = management_view(eng)["operations"]["sessions"][0]["link"]
         self.assertFalse(link["verified"]["ok"])
+
+
+class PuertaDeEnvioTest(unittest.TestCase):
+    """E17c: la vista de la sesión que recibe su dueño en cada latido lleva la puerta de envíos externos."""
+
+    def test_simulado_nunca_abre_y_real_estable_si(self):
+        eng, net = sim_engine()
+        g = eng.network_gate()
+        self.assertEqual((g["external_sends_allowed"], g["code"]), (False, "simulated_measurements"))
+        eng.mode = "real"
+        eng.update_recovery()
+        self.assertTrue(eng.network_gate()["external_sends_allowed"])
+        for cid in ("sim-a", "sim-b"):
+            net.set_state(cid, "disconnected")
+        eng.refresh()
+        eng.update_recovery()
+        g = eng.network_gate()
+        self.assertEqual((g["external_sends_allowed"], g["code"]), (False, "no_verified_connectivity"))
+        net.set_state("sim-a", "up")
+        eng.refresh()
+        eng.health.check_all(force=True)
+        eng.update_recovery()
+        g = eng.network_gate()
+        self.assertEqual((g["external_sends_allowed"], g["code"], g["phase"]), (False, "network_recovering", "estabilizando"))
+
+    def test_el_latido_devuelve_la_puerta(self):
+        eng, _ = sim_engine()
+        api = CauceAPI(eng, "127.0.0.1", 0)
+        api.start()
+        try:
+            admin = CauceClient(api.token, port=api.port)
+            from cauce.client import CauceSessionClient
+            c = CauceSessionClient(admin.create_token("forms-x", "session")["token"], port=api.port)
+            self.assertIn("network_gate", c.register("forms-x"))
+            v = c.heartbeat(ok=True, operation="idle")
+            self.assertFalse(v["network_gate"]["external_sends_allowed"])
+        finally:
+            api.stop()

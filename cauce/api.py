@@ -159,20 +159,20 @@ class CauceAPI:
         def sess_register(req, m, q, body):
             p = _session_principal(req)
             s = e.sessions.register(p.token_id, p.name, body)
-            return e.sessions.view(s), 201
+            return dict(e.sessions.view(s), network_gate=e.network_gate()), 201
 
         @r("GET", P + r"/sessions/(?P<sid>bs_[0-9a-f]{12})", SCOPE_SESSION)
         def sess_get(req, m, q, body):
             p = _session_principal(req, owner_only=False)
             e.sessions.evaluate()
             s = e.sessions.get(m["sid"], p.token_id, admin=p.scope == SCOPE_ADMIN)
-            return e.sessions.view(s)
+            return dict(e.sessions.view(s), network_gate=e.network_gate())
 
         @r("POST", P + r"/sessions/(?P<sid>bs_[0-9a-f]{12})/heartbeat", SCOPE_SESSION)
         def sess_heartbeat(req, m, q, body):
             p = _session_principal(req)
             s = e.sessions.heartbeat(m["sid"], p.token_id, body)
-            return e.sessions.view(s)
+            return dict(e.sessions.view(s), network_gate=e.network_gate())
 
         @r("DELETE", P + r"/sessions/(?P<sid>bs_[0-9a-f]{12})", SCOPE_SESSION)
         def sess_close(req, m, q, body):

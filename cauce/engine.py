@@ -221,6 +221,25 @@ class Engine:
         self.update_recovery()
         return {**out, "previous": old, "leases_moved": moved, "leases_without_alternative": kept}
 
+    def network_gate(self) -> dict[str, Any]:
+        """E17c: ¿puede EMPEZAR ahora un envío que depende de internet? Lo consulta el dueño de cada sesión (Forms) en
+        cada latido. Solo sí con mediciones REALES, conectividad comprobada (no vieja, no sin medir) y la red estable
+        (ni sin conexión, ni conmutada, ni estabilizándose). Es una puerta para EMPEZAR: no repite ni anula nada."""
+        from .status import connectivity_view
+        v = connectivity_view(self, time.time())
+        rc = self.recovery.view()
+        out = {"mode": self.mode, "connectivity": v["state"], "phase": rc["phase"], "stable_in_s": rc.get("stable_in_s")}
+        if self.mode != "real":
+            return {**out, "external_sends_allowed": False, "code": "simulated_measurements",
+                    "text": "Las mediciones de la red son simuladas: no se envía a portales externos."}
+        if v["state"] not in ("usable", "degraded"):
+            return {**out, "external_sends_allowed": False, "code": "no_verified_connectivity",
+                    "text": "No hay conectividad comprobada ahora mismo (sin conexión, sin medir o medición vieja)."}
+        if rc["phase"] != "estable" or not rc["unsafe_operations_allowed"]:
+            return {**out, "external_sends_allowed": False, "code": "network_recovering",
+                    "text": "La red se está recuperando de un corte: se espera a que esté estable."}
+        return {**out, "external_sends_allowed": True, "code": "ok", "text": "Conectividad comprobada y estable."}
+
     def _healthy(self) -> set[str]:
         return {c.id for c in self.connections() if c.usable and self.health.state_of(c.id) in (Health.HEALTHY, Health.DEGRADED)}
 
