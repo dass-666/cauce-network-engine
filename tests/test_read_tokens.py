@@ -394,7 +394,8 @@ class RevisionPr45Test(Base):
 
     # Ampliado a propósito: /status/routers (0.2.0, observación de routers) y /status/sessions (sesiones de navegador)
     READ_ROUTES = {("GET", "/api/v1/status/connectivity"), ("GET", "/api/v1/status/events"),
-                   ("GET", "/api/v1/status/routers"), ("GET", "/api/v1/status/sessions")}
+                   ("GET", "/api/v1/status/routers"), ("GET", "/api/v1/status/sessions"),
+                   ("GET", "/api/v1/status/continuity")}                 # E18b: sin IP ni MAC
 
     def test_every_registered_route_is_denied_to_read_unless_whitelisted(self):
         """Recorre las rutas REALES del servidor (no una lista a mano): una ruta nueva sin declarar queda como admin."""

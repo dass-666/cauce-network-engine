@@ -126,3 +126,34 @@ class ConmutacionPorElSondeoTest(unittest.TestCase):
         r = c.consulta(manual=True)
         self.assertEqual((r["usada"], c.view()["conmutaciones"]), ("sim-b", 1))
         self.assertEqual(c.view()["historial"][1]["resultado"], "conmutada_por_el_motor")
+
+
+class ConsumidoresTest(unittest.TestCase):
+    """E18b: Monitor ve la continuidad (read, sin IP) y su credencial emisora obtiene la IP de origen de la ruta."""
+
+    def test_vistas_para_monitor(self):
+        import http.client
+        from cauce.api import CauceAPI
+        from cauce.client import CauceClient, CauceIssuerClient, CauceReadClient
+        eng, net = sim_engine()
+        api = CauceAPI(eng, "127.0.0.1", 0)
+        api.start()
+        try:
+            admin = CauceClient(api.token, port=api.port)
+            rd = CauceReadClient(admin.create_token("monitor", "read")["token"], port=api.port)
+            iss = CauceIssuerClient(admin.create_token("monitor-emisor", "issuer")["token"], port=api.port)
+            self.assertFalse(iss.continuity_source()["activa"])                  # sin consultas activas: ruta de Windows
+            eng.continuity.configure({"principal": "sim-a", "respaldo": "sim-b", "objetivo": OBJ}, "prueba")
+            eng.continuity.start("prueba")
+            eng.continuity.consulta(manual=True)
+            src = iss.continuity_source()
+            self.assertEqual((src["activa"], src["source_ip"], src["connection"]["id"]), (True, "10.10.1.20", "sim-a"))
+            v = rd.continuity()
+            self.assertEqual((v["seleccionada"]["name"], v["usada_ultima"]["name"], v["coincide"]),
+                             ("SIM Fibra (principal)", "SIM Fibra (principal)", True))
+            self.assertNotIn("10.10.1.20", json.dumps(v))                         # la vista read no lleva IP
+            h = http.client.HTTPConnection("127.0.0.1", api.port, timeout=5)
+            h.request("GET", "/api/v1/continuity/source", headers={"Authorization": "Bearer " + rd._c.token})
+            self.assertEqual(h.getresponse().status, 403)                         # read no obtiene la IP
+        finally:
+            api.stop()

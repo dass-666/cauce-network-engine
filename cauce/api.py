@@ -290,6 +290,15 @@ class CauceAPI:
             except ContinuidadError as err:
                 raise ApiError(err.status, err.code, err.message)
 
+        @r("GET", P + "/status/continuity", SCOPE_READ)
+        def status_continuity(req, m, q, body):
+            self._only_params(q, ())
+            return dict(e.continuity.status_view(), schema="cauce.continuity/1", api=API_VERSION)
+
+        @r("GET", P + "/continuity/source", SCOPE_ISSUER)
+        def cont_source(req, m, q, body):
+            return e.continuity.source_for_consumer()
+
         @r("GET", P + "/continuity")
         def cont_view(req, m, q, body):
             return e.continuity.view()

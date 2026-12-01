@@ -215,6 +215,9 @@ class CauceReadClient:
     def events(self, since: int = 0, limit: int = 200) -> dict:
         return self._c._call("GET", f"/status/events?since={int(since)}&limit={int(limit)}")
 
+    def continuity(self) -> dict:
+        return self._c._call("GET", "/status/continuity")
+
     def sessions(self) -> dict:
         """Estado de las sesiones de navegador registradas (``cauce.sessions/1``)."""
         return self._c._call("GET", "/status/sessions")
@@ -260,6 +263,10 @@ class CauceIssuerClient:
 
     def issued(self) -> list[dict]:
         return self._c._call("GET", "/issued-sessions")["issued"]
+
+    def continuity_source(self) -> dict:
+        """E18b: IP de origen de la ruta de continuidad (solo si las consultas seguras están activas)."""
+        return self._c._call("GET", "/continuity/source")
 
 
 class CauceSessionClient:

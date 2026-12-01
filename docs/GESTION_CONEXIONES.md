@@ -120,3 +120,12 @@ proveedores reales a la vez.
   inciertas detenidas para revisión humana.
 - Probado: simulador (conmutación y vuelta) y sockets reales en la MSI con una sola salida (servicio propio en la IP de
   la Wi‑Fi). **Pendiente de hardware**: un segundo enlace con internet a la vez para ver la conmutación real.
+
+## 10. E18b · Consultas de Monitor por la ruta de continuidad
+
+- `GET /status/continuity` (permiso `read`, sin IP ni MAC): elegida, respaldo, asignada, realmente usada, cambios.
+- `GET /continuity/source` (permiso `issuer` de Monitor): IP de origen de la ruta de continuidad, solo con las consultas
+  seguras activas. Monitor enlaza a ella sus consultas de SOLO LECTURA a servicios propios no locales; los destinos
+  locales (127.0.0.1) van directos y, sin continuidad activa, todo sale por la ruta de Windows como antes.
+- Monitor nunca cambia de conexión: sigue lo que decide el motor ante una pérdida real. Una restricción del servicio
+  (429/503/401/403/451) por esta ruta suspende la fuente («Reanudar» a mano). Jornada muestra «Conexión que usa el motor».

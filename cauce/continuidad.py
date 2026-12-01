@@ -298,6 +298,37 @@ class ContinuityService:
                                 f"{ent['conmutada']['a']} (pérdida real)", **ent["conmutada"])
         return ent
 
+    # ------------------------------------------------------------------ para consumidores
+    def status_view(self) -> dict[str, Any]:
+        """E18b · Vista para Monitor (permiso ``read``): sin IP, sin MAC, sin rutas de otros."""
+        v = self.view()
+        def n(x):
+            return {"name": x.get("name"), "kind": self._kind(x.get("id"))} if x and x.get("id") else None
+        u = v.get("usada_ultima")
+        return {"configurada": v["configurada"], "activa": v["activa"], "estado": v["estado"],
+                "seleccionada": n(v["seleccionada"]), "respaldo": n(v["respaldo"]), "asignada": n(v["asignada"] or {}),
+                "usada_ultima": ({"name": u.get("name"), "kind": self._kind(u.get("id")), "age_s": u.get("age_s"),
+                                  "verificada": True} if u else None),
+                "coincide": bool(u and v["seleccionada"] and u.get("id") == v["seleccionada"].get("id")),
+                "conmutaciones": v["conmutaciones"], "detenida_por_limite": v["estado"] == "detenida_por_limite"}
+
+    def source_for_consumer(self) -> dict[str, Any]:
+        """E18b · Para el EMISOR (Monitor): la IP de origen de la ruta de continuidad, para que SUS consultas de solo
+        lectura a servicios propios salgan por la misma conexión que el motor tiene asignada. Solo con las consultas
+        activas (ruta viva); si no, Monitor usa la ruta de Windows como siempre."""
+        with self._lock:
+            lease = self.lease
+            activa = bool(self.cfg["activa"]) and lease is not None and not lease.released
+            c = self.e.connection(lease.connection_id) if activa else None
+            return {"activa": activa and c is not None, "estado": self.estado,
+                    "source_ip": lease.local_ip if activa and c is not None else None,
+                    "connection": {"id": c.id, "name": c.name, "kind": c.kind.value} if c is not None else None,
+                    "own_hosts": sorted(self.own_hosts()), "conmutaciones": self.conmutaciones}
+
+    def _kind(self, cid) -> Optional[str]:
+        c = self.e.connection(cid) if cid else None
+        return c.kind.value if c else None
+
     # ------------------------------------------------------------------ vista
     def view(self) -> dict[str, Any]:
         p, r = self.ids()
