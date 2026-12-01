@@ -75,6 +75,25 @@ def management_view(e) -> dict[str, Any]:
 
     # --- operaciones y su enlace
     names = {c.id: c.name for c in found}
+    stale_after = e.health.stale_after_s()
+
+    def verified(cid):
+        """E17b: enlace COMPROBADO = el motor sondeó con éxito esa interfaz (TCP por su IP) hace poco. Distinto de la
+        ruta ESTIMADA (lo que diría la tabla de rutas de Windows), que no demuestra que el tráfico salga."""
+        if not cid:
+            return {"ok": False, "why": "sin interfaz a la que atribuirla"}
+        h = snap.get(cid, {})
+        last = h.get("last_probe")
+        age = round(now - last, 1) if isinstance(last, (int, float)) else None
+        if h.get("state") in (Health.HEALTHY.value, Health.DEGRADED.value) and h.get("consecutive_ok", 0) > 0                 and age is not None and age <= stale_after:
+            return {"ok": True, "connection_id": cid, "name": names.get(cid), "age_s": age,
+                    "how": f"sondeo TCP por su IP correcto hace {age:g} s"}
+        if age is None:
+            return {"ok": False, "why": "aún sin sondeos de esa interfaz"}
+        if age > stale_after:
+            return {"ok": False, "why": f"último sondeo hace {age:g} s: medición vieja"}
+        return {"ok": False, "why": h.get("last_error") or "los sondeos por esa interfaz fallan"}
+
     sessions = []
     for s in e.sessions.all():
         v = e.sessions.view(s)
@@ -93,7 +112,12 @@ def management_view(e) -> dict[str, Any]:
             "declared_connection": declared,
             "link": {"connection_id": eff, "name": names.get(eff) if eff else None,
                      "how": "declarada por la sesión" if declared else "ruta predeterminada de Windows (medida)",
-                     "chosen_by": "Windows (el motor no encamina el navegador)"},
+                     "chosen_by": "Windows (el motor no encamina el navegador)",
+                     "estimated": {"connection_id": egress_id, "name": names.get(egress_id) if egress_id else None,
+                                   "how": "tabla de rutas de Windows (estimación: no demuestra que el tráfico salga)"},
+                     "verified": verified(eff),
+                     "via": ("proxy de salida de Monitor (127.0.0.1) y, desde él, la ruta de Windows; el portal propio "
+                             "es local" if s.owner_name.startswith("puesto-") else None)},
             "continuity": cont, "egress_note": note,
             "heartbeat_age_s": v["heartbeat"]["last_age_s"],
         })

@@ -158,7 +158,19 @@ def connectivity_view(engine: Engine, now: float) -> dict[str, Any]:
             "service_availability": "not_measured_by_engine",
             "session_continuity": _session_continuity(engine),
         },
+        # E17b: fase de recuperación (aditivo). Un consumidor solo debe empezar envíos no idempotentes que dependan de
+        # internet con mode «real», phase «estable» y unsafe_operations_allowed true.
+        "recovery": _recovery(engine),
     }
+
+
+def _recovery(engine: Engine) -> dict[str, Any]:
+    rc = getattr(engine, "recovery", None)
+    if rc is None:
+        return {"phase": "unknown", "unsafe_operations_allowed": False}
+    v = rc.view()
+    return {"phase": v["phase"], "unsafe_operations_allowed": bool(v["unsafe_operations_allowed"]) and v["phase"] == "estable",
+            "stable_in_s": v.get("stable_in_s"), "incident_open": v.get("current") is not None}
 
 
 def _session_continuity(engine: Engine) -> dict[str, Any]:

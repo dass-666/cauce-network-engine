@@ -240,6 +240,28 @@ class CauceReadClient:
                 "reason": reason, "connections": []}
 
 
+class CauceIssuerClient:
+    """E17b · Cliente del EMISOR (Monitor): emite y revoca credenciales ``session`` de corta vida para el puesto Forms
+    aislado. No tiene ningún otro método; cualquier otra ruta respondería 403."""
+
+    def __init__(self, token: str, host: str = "127.0.0.1", port: int = DEFAULT_API_PORT, timeout: float = 5.0):
+        self._c = CauceClient(token, host, port, timeout)
+
+    @classmethod
+    def from_token_file(cls, token_path: str, port: int = DEFAULT_API_PORT, **kw) -> "CauceIssuerClient":
+        from .secrets_store import read_secret
+        return cls(read_secret(token_path), port=port, **kw)
+
+    def issue(self, name: str, ttl_s: float) -> dict:
+        return self._c._call("POST", "/issued-sessions", {"name": name, "ttl_s": ttl_s})
+
+    def revoke(self, token_id: str) -> dict:
+        return self._c._call("DELETE", f"/issued-sessions/{token_id}")
+
+    def issued(self) -> list[dict]:
+        return self._c._call("GET", "/issued-sessions")["issued"]
+
+
 class CauceSessionClient:
     """Cliente para el DUEÑO de una sesión de navegador (p. ej. Cauce Forms), con una credencial ``session``.
 

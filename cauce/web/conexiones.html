@@ -190,7 +190,12 @@ function render(d) {
   for (const s of d.operations.sessions) {
     const st = s.requires_human ? ["bad", "Requiere revisión"] : (s.operation === "in_progress" ? ["warn", "Envío en curso"] : ["gray", "Sin envío en curso"]);
     rows.push(`<tr data-op="session"><td><b>Sesión de navegador · ${esc(s.label)}</b><br><small>${esc(s.owner)} · ${esc(s.phase)}</small></td>
-      <td><b>${esc(s.link.name || "—")}</b><br><small>${esc(s.link.how)}; elige ${esc(s.link.chosen_by)}</small>${s.egress_note ? `<br><span class="tag warn">${esc(s.egress_note)}</span>` : ""}</td>
+      <td><div><small>Ruta estimada (Windows):</small> <b>${esc((s.link.estimated || {}).name || "—")}</b></div>
+        <div data-verif="${s.link.verified && s.link.verified.ok ? "si" : "no"}"><small>Enlace comprobado:</small> ${s.link.verified && s.link.verified.ok
+          ? `${tag(["ok", s.link.verified.name || "?"])}<small>${esc(s.link.verified.how)}</small>`
+          : `${tag(["warn","sin comprobar"])}<small>${esc((s.link.verified || {}).why || "")}</small>`}</div>
+        ${s.link.via ? `<small>Sale por: ${esc(s.link.via)}</small>` : ""}
+        ${s.egress_note ? `<br><span class="tag warn">${esc(s.egress_note)}</span>` : ""}</td>
       <td>${tag(st)}${s.requires_human ? `<br><small>${esc(s.human_reason || "")}</small><br><button onclick="resolveSession('${esc(s.id)}')">Revisado por una persona</button>` : ""}</td>${contCells(s.continuity)}</tr>`);
   }
   for (const t of d.operations.tasks.filter(t => t.active || d.operations.tasks.length < 6)) {

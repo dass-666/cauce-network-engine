@@ -33,7 +33,8 @@ from .policy import PolicyError, RotationDisabled
 from .routing import RouteError
 from .sessions import SessionError
 from .status import MAX_EVENTS, connectivity_view, events_view, routers_view, sessions_view
-from .tokens import SCOPE_ADMIN, SCOPE_READ, SCOPE_REVIEW, SCOPE_SESSION, AccessLog, Principal, TokenError, TokenStore
+from .tokens import (ISSUED_PREFIX, SCOPE_ADMIN, SCOPE_ISSUER, SCOPE_READ, SCOPE_REVIEW, SCOPE_SESSION, AccessLog,
+                     Principal, TokenError, TokenStore)
 
 
 def _allowed(have: str, need: str) -> bool:
@@ -236,6 +237,39 @@ class CauceAPI:
             # E10: su sesión de navegador (si la había) se cierra; la marca queda pendiente para su etiqueta
             cerradas = e.sessions.close_for_revoked_owner(rec["id"])
             return dict(rec, sessions_closed=len(cerradas)) if cerradas else rec
+
+        # --- E17b · emisor (Monitor): credenciales «session» de corta vida para el puesto Forms aislado ---------
+        @r("GET", P + "/issued-sessions", SCOPE_ISSUER)
+        def issued_list(req, m, q, body):
+            p = req._cauce_principal
+            return {"issued": self.tokens.issued_by(p.token_id)}
+
+        @r("POST", P + "/issued-sessions", SCOPE_ISSUER)
+        def issued_create(req, m, q, body):
+            p = req._cauce_principal
+            extra = sorted(set(body) - {"name", "ttl_s"})
+            if extra:
+                raise ApiError(400, "unsupported_field", f"Campo no admitido: {', '.join(extra)}")
+            name = str(body.get("name") or "")
+            if not name.startswith(ISSUED_PREFIX):
+                raise ApiError(400, "invalid_name", f"El nombre debe empezar por {ISSUED_PREFIX}")
+            rec, secret = self.tokens.create(name, SCOPE_SESSION, issued_by=p.token_id,
+                                             ttl_s=float(body.get("ttl_s") or 12 * 3600))
+            e.audit.record("token.issued", f"{p.name} emitió una credencial session para {rec['name']}",
+                           grant_id=rec["id"], name=rec["name"], issuer=p.token_id, expires_at=rec.get("expires_at"))
+            return dict(rec, token=secret, note="Este es el único momento en que se muestra el token."), 201
+
+        @r("DELETE", P + r"/issued-sessions/(?P<tid>[0-9a-f]{8})", SCOPE_ISSUER)
+        def issued_revoke(req, m, q, body):
+            p = req._cauce_principal
+            mine = {t["id"] for t in self.tokens.issued_by(p.token_id)}
+            if m["tid"] not in mine:
+                raise ApiError(403, "not_issuer", "Solo se pueden revocar las credenciales que emitió esta credencial")
+            rec = self.tokens.revoke(m["tid"])
+            e.audit.record("token.revoked", f"Credencial revocada por su emisor: {rec['name']}", grant_id=rec["id"],
+                           name=rec["name"], issuer=p.token_id)
+            cerradas = e.sessions.close_for_revoked_owner(rec["id"])
+            return dict(rec, sessions_closed=len(cerradas))
 
         @r("GET", P + "/diagnostics")
         def diag(req, m, q, body):

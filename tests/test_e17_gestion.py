@@ -405,3 +405,94 @@ class ApiGestionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EmisorTest(unittest.TestCase):
+    """E17b: credencial «issuer» de Monitor: solo emite y revoca credenciales session «puesto-…» de corta vida."""
+
+    def setUp(self):
+        self.eng, self.net = sim_engine()
+        self.api = CauceAPI(self.eng, "127.0.0.1", 0)
+        self.api.start()
+        self.admin = CauceClient(self.api.token, port=self.api.port)
+        self.issuer_tok = self.admin.create_token("monitor-emisor", "issuer")["token"]
+        from cauce.client import CauceIssuerClient, CauceSessionClient
+        self.iss = CauceIssuerClient(self.issuer_tok, port=self.api.port)
+        self.Sess = CauceSessionClient
+
+    def tearDown(self):
+        self.api.stop()
+
+    def raw(self, method, path, token, body=None):
+        h = http.client.HTTPConnection("127.0.0.1", self.api.port, timeout=5)
+        h.request(method, path, body=json.dumps(body) if body is not None else None,
+                  headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        r = h.getresponse()
+        return r.status, r.read()
+
+    def test_emite_session_que_registra_y_late_y_se_revoca(self):
+        rec = self.iss.issue("puesto-ab12", ttl_s=3600)
+        self.assertEqual(rec["scope"], "session")
+        self.assertIsNotNone(rec["expires_at"])
+        s = self.Sess(rec["token"], port=self.api.port)
+        s.register("forms-aislado-e14")
+        s.heartbeat(ok=True, operation="in_progress")
+        self.assertEqual(len(self.eng.sessions.all()), 1)
+        out = self.iss.revoke(rec["id"])
+        self.assertEqual(out["sessions_closed"], 1)
+        st, body = self.raw("POST", "/api/v1/sessions", rec["token"], {"label": "x1", "authorized_by_user": True})
+        self.assertEqual(st, 401)
+
+    def test_el_emisor_no_puede_nada_mas(self):
+        for m, p in (("GET", "/api/v1/status/connectivity"), ("GET", "/api/v1/management"), ("POST", "/api/v1/tokens"),
+                     ("GET", "/api/v1/connections"), ("POST", "/api/v1/sessions"), ("POST", "/api/v1/stop-all")):
+            st, _ = self.raw(m, p, self.issuer_tok, {} if m == "POST" else None)
+            self.assertEqual(st, 403, p)
+        st, _ = self.raw("POST", "/api/v1/issued-sessions", self.issuer_tok, {"name": "monitor-x", "ttl_s": 600})
+        self.assertEqual(st, 400)
+        st, _ = self.raw("POST", "/api/v1/issued-sessions", self.issuer_tok, {"name": "puesto-x", "ttl_s": 10 ** 7})
+        self.assertEqual(st, 400)
+        st, _ = self.raw("POST", "/api/v1/issued-sessions", self.issuer_tok, {"name": "puesto-y", "scope": "admin"})
+        self.assertEqual(st, 400)
+
+    def test_solo_revoca_lo_suyo_y_tiene_tope(self):
+        otro = self.admin.create_token("forms-otro", "session")
+        st, _ = self.raw("DELETE", f"/api/v1/issued-sessions/{otro['id']}", self.issuer_tok)
+        self.assertEqual(st, 403)
+        self.iss.issue("puesto-1", 600)
+        self.iss.issue("puesto-2", 600)
+        st, _ = self.raw("POST", "/api/v1/issued-sessions", self.issuer_tok, {"name": "puesto-3", "ttl_s": 600})
+        self.assertEqual(st, 409)
+        self.assertEqual(len(self.iss.issued()), 2)
+
+    def test_caduca_sola(self):
+        rec = self.iss.issue("puesto-c", 600)
+        self.api.tokens._tokens[rec["id"]]["expires_at"] = time.time() - 1
+        st, body = self.raw("POST", "/api/v1/sessions", rec["token"], {"label": "x2", "authorized_by_user": True})
+        self.assertEqual((st, json.loads(body)["error"]["code"]), (401, "token_expired"))
+
+    def test_lectura_publica_la_fase_de_recuperacion(self):
+        read = self.admin.create_token("monitor", "read")["token"]
+        st, body = self.raw("GET", "/api/v1/status/connectivity", read)
+        rec = json.loads(body)["recovery"]
+        self.assertEqual(st, 200)
+        self.assertIn(rec["phase"], ("estable", "sin_mediciones"))
+        self.assertEqual(rec["unsafe_operations_allowed"], rec["phase"] == "estable")
+
+
+class EnlaceComprobadoTest(unittest.TestCase):
+    def test_ruta_estimada_y_enlace_comprobado_son_distintos(self):
+        eng, net = sim_engine()
+        from cauce.vista_gestion import management_view
+        s = eng.sessions.register("t1", "puesto-ab12", {"label": "forms-aislado-e14", "authorized_by_user": True})
+        eng.sessions.heartbeat(s.id, "t1", {"status": "ok"})
+        eng._measure_egress()
+        link = management_view(eng)["operations"]["sessions"][0]["link"]
+        self.assertEqual(link["estimated"]["name"], "SIM Fibra (principal)")
+        self.assertTrue(link["verified"]["ok"])
+        self.assertIn("proxy de salida de Monitor", link["via"])
+        eng._measure_egress = lambda: None        # como en Windows: la tabla de rutas sigue apuntando a sim-a
+        net.set_state("sim-a", "down")            # Windows seguiría «estimando» esa ruta, pero ya no se comprueba
+        eng.health.check(eng.connection("sim-a"))
+        link = management_view(eng)["operations"]["sessions"][0]["link"]
+        self.assertFalse(link["verified"]["ok"])

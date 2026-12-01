@@ -288,6 +288,8 @@ def limpiar_sobrantes_del_laboratorio(ne) -> dict:
 NOMBRE_CREDENCIAL_REVIEW = "monitor-lab-revisiones"
 # E10: credencial «session» del puesto Forms NATIVO del laboratorio (no empieza por los prefijos que se limpian solos)
 NOMBRE_CREDENCIAL_FORMS = "forms-lab-puesto"
+# E17b: credencial EMISORA de Monitor: solo emite y revoca credenciales «session» de corta vida del puesto aislado
+NOMBRE_CREDENCIAL_EMISOR = "monitor-lab-emisor"
 
 
 def _validar_dentro_del_laboratorio(d: Path, archivo: Path) -> None:
@@ -610,7 +612,7 @@ class Lab:
         """Credencial de Network Engine para Monitor, creada con la orden oficial y guardada protegida (DPAPI en
         Windows) dentro de la carpeta del laboratorio. Nunca admin: la API no crea credenciales admin."""
         # E10: «session» SOLO para el puesto Forms nativo del laboratorio; nunca admin (la API no crea credenciales admin)
-        if ambito not in ("read", "review") and not (ambito == "session" and nombre == NOMBRE_CREDENCIAL_FORMS):
+        if ambito not in ("read", "review") and not (ambito == "session" and nombre == NOMBRE_CREDENCIAL_FORMS)                 and not (ambito == "issuer" and nombre == NOMBRE_CREDENCIAL_EMISOR):
             raise ValueError(f"ámbito no permitido: {ambito} para {nombre}")
         _validar_dentro_del_laboratorio(self.d, archivo)
         r = subprocess.run([sys.executable, "-m", "cauce", "--config", str(self.datos("network-engine", "config.json")),
@@ -770,6 +772,11 @@ class Lab:
         revisiones = self.datos("monitor-revisiones.token")
         if det["network_engine"] and not revisiones.exists():
             det["credencial_review"] = self.crear_credencial(revisiones, NOMBRE_CREDENCIAL_REVIEW, "review")
+        # E17b · con el puesto aislado: Monitor entrega a CADA sesión del puesto su propia credencial «session» de corta
+        # vida y la revoca al cerrar; para eso recibe una credencial «issuer» (no puede hacer nada más).
+        emisor = self.datos("monitor-emisor.token")
+        if det["network_engine"] and self.puesto_aislado() and not emisor.exists():
+            det["credencial_emisor"] = self.crear_credencial(emisor, NOMBRE_CREDENCIAL_EMISOR, "issuer")
         decir("  Monitor …")
         det["monitor"] = self.iniciar_monitor()
         if self.estado.get("forms", True) and self.forms.exists():

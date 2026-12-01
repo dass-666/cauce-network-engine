@@ -192,11 +192,16 @@ def env_monitor(lab) -> dict:
              "CAUCE_FORMS_PUESTO": f"forms-aislado-{nombre(lab)}", "CAUCE_NE_PORT": str(lab.p["network_engine"])}
     if os.environ.get("CAUCE_LAB_HEADLESS") == "1":
         env_f["CAUCE_HEADLESS"] = "1"
-    tok = _credencial_ne(lab, df)
-    if tok is not None:
-        env_f["CAUCE_NE_SESSION_TOKEN_FILE"] = str(tok)
-        if lab.estado.get("modo", "simulado") == "simulado":
-            env_f["CAUCE_NE_CONNECTION_ID"] = "sim-a"
+    # E17b: la credencial «session» de Forms ya NO la deja el laboratorio (antes: una fija, sin caducidad y en un
+    # formato que Forms no leía). La emite Monitor para cada sesión del puesto y la revoca al cerrarlo.
+    viejo = df / "ne-session.token"
+    if viejo.exists():
+        try:
+            viejo.unlink()
+        except OSError:
+            pass
+    if lab.estado.get("modo", "simulado") == "simulado":
+        env_f["CAUCE_NE_CONNECTION_ID"] = "sim-a"
     f_env = lab.datos("forms", "puesto_aislado_env.json")
     f_env.write_text(json.dumps(env_f, ensure_ascii=False, indent=1), "utf-8")
     home = Path(os.environ.get("USERPROFILE") or Path.home())
@@ -215,31 +220,9 @@ def env_monitor(lab) -> dict:
             "MONITOREO_FORMS_CLAVE_DPAPI": str(c / "conector.dpapi"), "MONITOREO_FORMS_TRABAJO": str(trabajo(lab)),
             "MONITOREO_AISLAMIENTO_RED_DESTINO": "1.1.1.1:443",
             "MONITOREO_AISLAMIENTO_API": f"http://127.0.0.1:{lab.p['monitor']}/api/expedientes",
+            **({"MONITOREO_NETWORK_EMISOR_TOKEN_FILE": str(lab.datos("monitor-emisor.token"))}
+               if lab.datos("monitor-emisor.token").exists() else {}),
             "MONITOREO_AISLAMIENTO_RUTAS_EXTRA": os.pathsep.join(str(p) for p in privadas if p.exists())}
-
-
-def _credencial_ne(lab, df: Path) -> Path | None:
-    """Credencial «session» PROPIA del puesto aislado (ni admin ni la de Monitor). Network Engine la guarda cifrada
-    para la cuenta de Monitor; la cuenta restringida no puede descifrar eso, así que se le deja su copia en SU carpeta
-    de trabajo (solo ella y el dueño del equipo la leen). Es su propia identidad ante el motor: solo sirve para latir."""
-    origen = lab.datos("forms-session.token")
-    if not origen.exists():
-        try:
-            from lab import NOMBRE_CREDENCIAL_FORMS
-            lab.crear_credencial(origen, NOMBRE_CREDENCIAL_FORMS, "session")
-        except Exception:  # noqa: BLE001 - sin credencial, Forms funciona sin diagnóstico de red
-            return None
-    if not origen.exists():
-        return None
-    try:
-        sys.path.insert(0, str(lab.ne))
-        from cauce.secrets_store import read_secret
-        df.mkdir(parents=True, exist_ok=True)
-        destino = df / "ne-session.token"
-        destino.write_text(read_secret(str(origen)).strip(), "utf-8")
-        return destino
-    except Exception:  # noqa: BLE001
-        return None
 
 
 # ------------------------------------------------------------------------------------------- Monitor por su API

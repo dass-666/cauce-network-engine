@@ -92,3 +92,16 @@ detienen sin cambiar de conexión. Las tareas solo van a `lab.allowed_hosts`. Mo
 
 **Sin probar**: corte físico real (cortaría también el control remoto de este equipo), teléfono USB real, dos
 proveedores reales a la vez.
+
+## 8. E17b · Forms aislado integrado (con Monitor ea70111)
+
+- **Credencial del puesto**: Monitor tiene una credencial `issuer` (solo `GET/POST /issued-sessions` y
+  `DELETE /issued-sessions/{id}` de las que él emitió; nombre `puesto-…`, como mucho 2 activas, caducidad ≤ 25 h).
+  Al abrir el puesto emite una `session` para esa sesión, la deja en la carpeta de trabajo de la cuenta y la pasa a
+  Forms como `CAUCE_NE_SESSION_TOKEN_FILE`; al cerrar la revoca (la sesión del motor se cierra con ella) y borra el
+  archivo. Antes el laboratorio dejaba una credencial fija, sin caducidad y en un formato que Forms no leía.
+- **Enlace**: cada sesión muestra la *ruta estimada* (tabla de rutas de Windows) y el *enlace comprobado* (sondeo TCP
+  correcto por esa interfaz hace poco); el Forms aislado sale por el proxy de Monitor.
+- **Envíos**: `/status/connectivity` publica `recovery` (fase y `unsafe_operations_allowed`). Monitor solo confirma
+  un envío a un portal NO local con mediciones reales, red utilizable y fase `estable`; si no, 409 `RED_NO_FIABLE`
+  sin pedir nada a Forms. Límite: un envío pulsado directamente en la interfaz de Forms no pasa por este control.

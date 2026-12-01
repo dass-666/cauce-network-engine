@@ -190,7 +190,7 @@ class ReducedViewTest(Base):
     def test_field_whitelist_is_exact(self):
         v = self.read.connectivity()
         self.assertEqual(set(v), {"schema", "api", "engine", "generated_at", "last_seq", "state", "usable",
-                                  "reason", "counts", "connections", "evidence"})
+                                  "reason", "counts", "connections", "evidence", "recovery"})  # E17b: + recovery
         # E5: evidencia global solo con categorías y recuentos
         self.assertEqual(set(v["evidence"]), {"provider_independence", "service_availability", "session_continuity"})
         self.assertTrue(all(isinstance(x, int) for x in v["evidence"]["session_continuity"].values()))
