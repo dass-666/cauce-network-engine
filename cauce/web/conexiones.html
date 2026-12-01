@@ -67,6 +67,27 @@
     </details>
   </section>
 
+  <section id="contSec">
+    <h2>Continuidad: conexión principal y de respaldo</h2>
+    <p class="muted" style="margin-top:-4px">Las rutas del motor empiezan por la principal; si pierde la conectividad DE VERDAD, pasan al respaldo y
+      vuelven cuando la principal lleva un rato sana. Las consultas seguras (solo lectura, GET) a un servicio PROPIO lo comprueban sin cambiar nada
+      en el destino. Un límite o bloqueo del servicio (429/403) las detiene: nunca se cambia de conexión para superarlo.</p>
+    <div class="row">
+      <label>Principal <select id="cPri" aria-label="Conexión principal"></select></label>
+      <label>Respaldo <select id="cResp" aria-label="Conexión de respaldo"></select></label>
+      <label>Servicio propio <input id="cObj" size="34" placeholder="http://127.0.0.1:9370/" aria-label="Servicio propio"></label>
+      <label>cada <input id="cInt" type="number" min="5" max="3600" style="width:64px" aria-label="Intervalo"> s</label>
+      <button onclick="contGuardar()">Guardar</button>
+      <button class="primary" id="cOn" onclick="contAccion('start')">Activar consultas</button>
+      <button id="cOff" onclick="contAccion('stop')">Detener</button>
+      <button onclick="contAccion('query')">Consultar ahora</button>
+    </div>
+    <div id="contEstado" style="margin-top:10px"></div>
+    <details style="margin-top:8px"><summary>Últimas consultas y cambios</summary>
+      <table><thead><tr><th>Cuándo</th><th>Seleccionada</th><th>Asignada</th><th>Realmente usada</th><th>Resultado</th></tr></thead><tbody id="contHist"></tbody></table>
+    </details>
+  </section>
+
   <section>
     <h2>Operaciones y enlace que usa cada una</h2>
     <div id="egress" class="muted" style="margin:-4px 0 8px"></div>
@@ -132,7 +153,7 @@ function connCard(c) {
   const v = VERD[c.verdict] || ["gray", c.verdict]; const h = c.health || {};
   const bus = c.bus ? ({usb:"USB", pci:"interna", bluetooth:"Bluetooth", software:"software"}[c.bus] || c.bus) : "";
   return `<div class="card" data-conn="${esc(c.id)}">
-    <div class="row"><h3 style="flex:1">${esc(c.kind_label)} · ${esc(c.name)}</h3>${tag(v)}</div>
+    <div class="row"><h3 style="flex:1">${esc(c.kind_label)} · ${esc(c.name)}</h3>${c.role ? tag(c.role === "principal" ? ["info","Principal"] : ["gray","Respaldo"]) : ""}${tag(v)}</div>
     <small>${esc(c.description)}${bus ? " · " + esc(bus) : ""}</small>
     <div class="kv"><span>Estado</span><span>${esc(c.verdict_text || "—")}</span>
       <span>IP</span><span>${esc(c.ipv4.join(", ") || "—")}${c.gateway ? " · puerta " + esc(c.gateway) : ""}</span>
@@ -231,6 +252,33 @@ function render(d) {
     <td>${tag(CAPST[c.estado] || ["gray", c.estado])}</td><td><small>${esc(c.evidencia)}</small></td><td><small>${esc(c.falta || "—")}</small></td></tr>`).join("");
   document.getElementById("guar").innerHTML = d.guarantees.map(g => `<li>${esc(g)}</li>`).join("");
 
+  // continuidad
+  const ct = d.continuity || {}; const man = d.connections.filter(c => c.managed);
+  const opts = sel => `<option value="">—</option>` + man.map(c => `<option value="${esc(c.id)}" ${sel === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("");
+  const focus = document.activeElement && document.activeElement.closest && document.activeElement.closest("#contSec");
+  if (!focus) {
+    document.getElementById("cPri").innerHTML = opts((ct.principal || {}).id);
+    document.getElementById("cResp").innerHTML = opts((ct.respaldo || {}).id);
+    if (!document.getElementById("cObj").dataset.init) { document.getElementById("cObj").value = ct.objetivo || ""; document.getElementById("cInt").value = ct.intervalo_s || 15; document.getElementById("cObj").dataset.init = 1; }
+  }
+  const EST = {activa:["ok","Consultas activas"], detenida:["gray","Detenidas"], sin_configurar:["gray","Sin configurar"],
+    sin_ruta:["bad","Sin conexión sana"], detenida_por_limite:["warn","Detenidas por un límite del servicio"]};
+  const RES = {ok:["ok","Correcta"], fallo_y_conmutacion:["warn","Pérdida real → respaldo"], fallo_puntual:["gray","Fallo suelto (sin cambiar)"],
+    sin_respaldo:["bad","Pérdida sin respaldo sano"], sin_ruta:["bad","Sin ruta"], detenida_por_limite:["warn","Límite: detenida"], ruta_distinta:["bad","Salió por otra"], conmutada_por_el_motor:["warn","Pérdida real → respaldo (sondeo)"]};
+  const same = ct.usada_ultima && ct.seleccionada && ct.usada_ultima.id === ct.seleccionada.id;
+  document.getElementById("contEstado").innerHTML = `<div class="kv">
+    <span>Estado</span><span data-cont="${esc(ct.estado)}">${tag(EST[ct.estado] || ["gray", ct.estado])}${ct.motivo ? " <small>" + esc(ct.motivo) + "</small>" : ""}</span>
+    <span>Seleccionada</span><span><b>${esc((ct.seleccionada || {}).name || "—")}</b> <small>(la principal que eligió usted)</small></span>
+    <span>Asignada ahora</span><span><b>${esc((ct.asignada || {}).name || "—")}</b> <small>(la ruta de las consultas)</small></span>
+    <span>Realmente usada</span><span data-usada="${same ? "principal" : "otra"}">${ct.usada_ultima ? `<b>${esc(ct.usada_ultima.name || "?")}</b> ${same ? tag(["ok","= seleccionada"]) : tag(["warn","≠ seleccionada"])} <small>IP de origen ${esc(ct.usada_ultima.ip)} · ${ago(ct.usada_ultima.age_s)} (verificada en el socket)</small>` : "<small>aún sin consultas</small>"}</span>
+    <span>Conmutaciones</span><span>${esc(ct.conmutaciones || 0)}${ct.principal_sana_desde_s != null && ct.asignada && ct.principal && ct.asignada.id !== ct.principal.id ? ` · <small>la principal lleva ${esc(ct.principal_sana_desde_s)} s sana; vuelve a los ${esc(ct.retorno_s)} s</small>` : ""}</span>
+    <span>Servicios propios</span><span><small>${esc((ct.own_hosts || []).join(", ") || "ninguno autorizado")}</small></span></div>`;
+  document.getElementById("cOn").disabled = !!ct.activa; document.getElementById("cOff").disabled = !ct.activa;
+  document.getElementById("contHist").innerHTML = (ct.historial || []).map(x => `<tr><td><small>${new Date(x.ts * 1000).toLocaleTimeString()}</small></td>
+    <td>${esc(x.seleccionada_name || "—")}</td><td>${esc(x.asignada_name || (x.a_name ? "→ " + x.a_name : "—"))}</td><td>${esc(x.usada_name || "—")}${x.ip_origen ? `<br><small>${esc(x.ip_origen)}</small>` : ""}</td>
+    <td>${x.tipo === "vuelta" ? tag(["info","Vuelta a la principal"]) : tag(RES[x.resultado] || ["gray", x.resultado])}${x.estado_http ? ` <small>HTTP ${esc(x.estado_http)}</small>` : ""}${x.nota ? `<br><small>${esc(x.nota)}</small>` : ""}</td></tr>`).join("")
+    || `<tr><td colspan=5 class="muted">Sin consultas todavía</td></tr>`;
+
   // simulación
   const sb = document.getElementById("simbar"); sb.style.display = sim ? "" : "none";
   if (sim) {
@@ -255,6 +303,13 @@ async function probe() {
 }
 async function resolveSession(id) { await api("POST", `/sessions/${id}/resolve`, { note: "revisado desde la pantalla Conexiones" }); refresh(); }
 async function resolveTask(id) { await api("POST", `/operations/interrupted/${id}/resolve`, { actor: "pantalla Conexiones" }); refresh(); }
+async function contGuardar() {
+  await api("POST", "/continuity", { principal: document.getElementById("cPri").value || null, respaldo: document.getElementById("cResp").value || null,
+    objetivo: document.getElementById("cObj").value || null, intervalo_s: Number(document.getElementById("cInt").value || 15), actor: "pantalla Conexiones" });
+  toast("Continuidad guardada"); document.activeElement.blur(); refresh();
+}
+async function contAccion(a) { const r = await api("POST", `/continuity/${a}`, { actor: "pantalla Conexiones" });
+  if (a === "query") { const c = r.consulta; toast(`Consulta: ${c.resultado}${c.usada ? " por " + c.usada : ""}`); } refresh(); }
 async function simState(id, st) { await api("POST", `/sim/connections/${id}/state`, { state: st }); refresh(); }
 async function simPhone(a) { await api("POST", `/sim/phone/${a}`, {}); refresh(); }
 refresh(); setInterval(refresh, 2000);

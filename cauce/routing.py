@@ -64,10 +64,13 @@ _USABLE_HEALTH = (Health.HEALTHY, Health.DEGRADED)
 
 class RouteManager:
     def __init__(self, audit: AuditLog, get_connections: Callable[[], list[Connection]],
-                 health_of: Callable[[str], Health], use_of: Optional[Callable[[str], str]] = None):
+                 health_of: Callable[[str], Health], use_of: Optional[Callable[[str], str]] = None,
+                 continuity_of: Optional[Callable[[], tuple]] = None):
         self.audit = audit
         # E17: uso que el operador permite (automatica | solo_explicita | excluida); ver cauce/gestion.py
         self.use_of = use_of or (lambda cid: "automatica")
+        # E18: (principal, respaldo) que decide el operador; ver cauce/continuidad.py
+        self.continuity_of = continuity_of or (lambda: (None, None))
         self.get_connections = get_connections
         self.health_of = health_of
         self._leases: dict[str, Lease] = {}
@@ -86,11 +89,15 @@ class RouteManager:
         """Conexiones utilizables, priorizando las que NO comparten salida con ``exclude``."""
         excl = self._conn(exclude) if exclude else None
         # E17: una conexión «solo_explicita» nunca se elige por cuenta del motor (ni como alternativa)
+        _p, resp = self.continuity_of()
+        # la de RESPALDO designada por el operador se acepta aunque esté «solo si se pide» (es una petición expresa)
         cs = [c for c in self.get_connections() if c.id != exclude and self.is_available(c.id)
-              and self.use_of(c.id) == "automatica"]
+              and (self.use_of(c.id) == "automatica" or c.id == resp)]
 
         def key(c: Connection):
             same_group = 1 if (excl and c.egress_group and c.egress_group == excl.egress_group) else 0
+            if resp and c.id == resp:
+                return (-1, 0, 0, c.id)          # E18: el respaldo designado va primero
             degraded = 1 if self.health_of(c.id) == Health.DEGRADED else 0
             return (same_group, degraded, c.route_metric if c.route_metric is not None else 9999, c.id)
         return sorted(cs, key=key)
@@ -124,8 +131,13 @@ class RouteManager:
                 raise RouteError("connection_unavailable",
                                  f"La conexión pedida {c.name} no está disponible ({self.health_of(connection_id).value}); no se sustituye en silencio")
         else:
-            if self.operator_choice and self.is_available(self.operator_choice):
+            principal, resp = self.continuity_of()
+            if principal and self.is_available(principal):
+                c = self._conn(principal)
+            elif self.operator_choice and self.is_available(self.operator_choice):
                 c = self._conn(self.operator_choice)
+            elif resp and self.is_available(resp):
+                c = self._conn(resp)
             else:
                 cands = self.candidates()
                 if not cands:
@@ -135,7 +147,8 @@ class RouteManager:
             id="ls_" + secrets.token_hex(8), owner=owner, purpose=purpose,
             connection_id=c.id, local_ip=c.primary_ip, explicit=explicit,
             allow_failover=allow_failover, allow_failback=allow_failback,
-            preferred_connection_id=c.id,
+            # E18: sin conexión pedida, la preferida es la PRINCIPAL aunque se empiece por el respaldo (para volver)
+            preferred_connection_id=(self.continuity_of()[0] or c.id) if not explicit else c.id,
         )
         lease.history.append({"ts": time.time(), "to": c.id, "reason": "acquire"})
         with self._lock:

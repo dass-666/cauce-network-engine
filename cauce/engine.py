@@ -57,7 +57,9 @@ class Engine:
         # E17: uso por conexión que decide el operador, sin tocar Windows (cauce/gestion.py)
         self.policies = ConnectionPolicyStore(os.path.join(cfg["data_dir"], "gestion_conexiones.json"))
         self.routes = RouteManager(self.audit, self.connections, self.health.state_of,
-                                   use_of=lambda cid: self.policies.use_of(self.connection(cid)))
+                                   use_of=lambda cid: self.policies.use_of(self.connection(cid)),
+                                   continuity_of=lambda: self.continuity.ids() if getattr(self, "continuity", None)
+                                   else (None, None))
         self.rotation_enabled = mode != "real" or bool(cfg["lab"].get("rotation_enabled", False))
         self.rotation = RotationController(self.routes, self.audit, enabled=self.rotation_enabled)
         from .routers import build_observers
@@ -89,6 +91,8 @@ class Engine:
                                             stabilize_s=float(rc.get("stabilize_s", 20.0)))
         self.journal = TaskJournal(os.path.join(cfg["data_dir"], "diario_tareas.json"), self.audit)
         self.audit.subscribe(self._on_audit)
+        from .continuidad import ContinuityService
+        self.continuity = ContinuityService(self, os.path.join(cfg["data_dir"], "continuidad.json"))
 
     # --- inventario -----------------------------------------------------
     def refresh(self, reason: str = "periodica") -> list[Connection]:
@@ -494,6 +498,10 @@ class Engine:
                 self.update_recovery()
             except Exception as e:  # noqa: BLE001
                 self.audit.record("error", f"Fallo al evaluar la recuperación: {e!r}")
+            try:
+                self.continuity.tick(time.time())
+            except Exception as e:  # noqa: BLE001
+                self.audit.record("error", f"Fallo en las consultas de continuidad: {e!r}")
             for rw in self.routers:
                 try:
                     rw.poll()

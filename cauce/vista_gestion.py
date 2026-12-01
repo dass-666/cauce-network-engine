@@ -46,6 +46,7 @@ def management_view(e) -> dict[str, Any]:
     leases = e.routes.leases()
     d = e.cfg["discovery"]
     found = e._all_found or e.connections()
+    cont_ids = e.continuity.ids()
     conns = []
     for c in sorted(found, key=lambda x: (x.is_virtual, x.kind.value, x.name)):
         h = snap.get(c.id, {})
@@ -70,6 +71,7 @@ def management_view(e) -> dict[str, Any]:
                                               "consecutive_fail", "consecutive_ok")},
             "verdict": verdict, "verdict_text": text,
             "system_egress": c.id == egress_id,
+            "role": ("principal" if c.id == cont_ids[0] else "respaldo" if c.id == cont_ids[1] else None),
             "operations": sum(1 for l in leases if l.connection_id == c.id),
         })
 
@@ -149,6 +151,7 @@ def management_view(e) -> dict[str, Any]:
         "operations": {"sessions": sessions, "tasks": tasks, "leases": lease_rows,
                        "interrupted_tasks": e.journal.view()},
         "recovery": e.recovery.view(),
+        "continuity": e.continuity.view(),
         "pending_reviews": e.sessions.pending() if hasattr(e.sessions, "pending") else [],
         "capabilities": capabilities(e.mode, e.rotation_enabled, e.watcher.view() if e.watcher else {})["capabilities"],
         "guarantees": [

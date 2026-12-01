@@ -282,6 +282,33 @@ class CauceAPI:
             self._only_params(q, ())
             return management_view(e)
 
+        # --- E18 · continuidad: principal/respaldo y consultas seguras a un servicio propio -------------------
+        def _cont(fn):
+            from .continuidad import ContinuidadError
+            try:
+                return fn()
+            except ContinuidadError as err:
+                raise ApiError(err.status, err.code, err.message)
+
+        @r("GET", P + "/continuity")
+        def cont_view(req, m, q, body):
+            return e.continuity.view()
+
+        @r("POST", P + "/continuity")
+        def cont_cfg(req, m, q, body):
+            return _cont(lambda: e.continuity.configure(body, str(body.get("actor") or "operador")))
+
+        @r("POST", P + r"/continuity/(?P<action>[a-z]+)")
+        def cont_action(req, m, q, body):
+            if m["action"] not in ("start", "stop", "query"):
+                raise ApiError(404, "not_found", "Acción inexistente: start | stop | query")
+            actor = str(body.get("actor") or "operador")
+            if m["action"] == "start":
+                return _cont(lambda: e.continuity.start(actor))
+            if m["action"] == "stop":
+                return _cont(lambda: e.continuity.stop(actor))
+            return _cont(lambda: {"consulta": e.continuity.consulta(manual=True), "estado": e.continuity.view()})
+
         @r("GET", P + "/capabilities")
         def caps(req, m, q, body):
             from .capacidades import capabilities

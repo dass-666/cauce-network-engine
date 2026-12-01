@@ -43,6 +43,12 @@ CAPABILITIES: list[dict[str, str]] = [
      "estado": "simulada",
      "evidencia": "Lógica completa y probada con el simulador (escenario de 10 pasos, pruebas unitarias).",
      "falta": "Corte físico con dos enlaces reales (paquete de validación física F1–F12, pendiente de hardware)."},
+    {"id": "continuidad", "nombre": "Continuidad: principal y respaldo con consultas seguras a un servicio propio",
+     "estado": "real_sin_hardware",
+     "evidencia": "E18: rutas del motor empiezan por la principal, pasan al respaldo solo ante pérdida REAL confirmada y "
+                  "vuelven tras retorno_s estable; consultas GET verificadas por la IP de origen; 429/403 las detiene. "
+                  "Probado con el simulador y con sockets reales en la MSI (una sola salida: Wi‑Fi).",
+     "falta": "Un segundo enlace con internet a la vez (cable Ethernet o teléfono por USB) para ver la conmutación real."},
     {"id": "trafico_navegador", "nombre": "Llevar el navegador de Forms por un enlace elegido",
      "estado": "no_implementada",
      "evidencia": "A propósito: el navegador sale por la ruta predeterminada de Windows. El motor solo ATRIBUYE a cada "

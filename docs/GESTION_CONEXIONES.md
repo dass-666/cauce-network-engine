@@ -105,3 +105,18 @@ proveedores reales a la vez.
 - **Envíos**: `/status/connectivity` publica `recovery` (fase y `unsafe_operations_allowed`). Monitor solo confirma
   un envío a un portal NO local con mediciones reales, red utilizable y fase `estable`; si no, 409 `RED_NO_FIABLE`
   sin pedir nada a Forms. Límite: un envío pulsado directamente en la interfaz de Forms no pasa por este control.
+
+## 9. E18 · Continuidad efectiva (principal y respaldo)
+
+- En «Conexiones → Continuidad» se elige la conexión **principal** y la de **respaldo** (`continuidad.json`, por MAC).
+  Las rutas del motor sin conexión pedida empiezan por la principal; ante una caída confirmada pasan primero al
+  respaldo (aunque esté «solo si se pide») y vuelven cuando la principal lleva `retorno_s` seguidos sana.
+- **Consultas seguras**: solo `GET` a un servicio PROPIO (`continuity.own_hosts` ∩ `lab.allowed_hosts`). Cada una se
+  verifica por la IP de origen del socket: la pantalla separa la conexión **seleccionada**, la **asignada** y la
+  **realmente usada**. Un fallo suelto con la conexión sana no conmuta; una pérdida confirmada sí, y esa consulta se
+  repite por el respaldo (es GET).
+- 429/503/403/451 detienen las consultas **sin cambiar de conexión**; tras un reinicio no se reanudan solas.
+- Lo que modifica algo (tareas no idempotentes, envíos de Forms) no cambia: puerta de red, registro de operaciones,
+  inciertas detenidas para revisión humana.
+- Probado: simulador (conmutación y vuelta) y sockets reales en la MSI con una sola salida (servicio propio en la IP de
+  la Wi‑Fi). **Pendiente de hardware**: un segundo enlace con internet a la vez para ver la conmutación real.
