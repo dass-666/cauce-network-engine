@@ -776,7 +776,11 @@ class Lab:
         # vida y la revoca al cerrar; para eso recibe una credencial «issuer» (no puede hacer nada más).
         emisor = self.datos("monitor-emisor.token")
         if det["network_engine"] and self.puesto_aislado() and not emisor.exists():
-            det["credencial_emisor"] = self.crear_credencial(emisor, NOMBRE_CREDENCIAL_EMISOR, "issuer")
+            for _ in range(5):                # recién arrancado, el motor puede no haber dejado aún su api.token
+                det["credencial_emisor"] = self.crear_credencial(emisor, NOMBRE_CREDENCIAL_EMISOR, "issuer")
+                if det["credencial_emisor"]:
+                    break
+                time.sleep(2)
         decir("  Monitor …")
         det["monitor"] = self.iniciar_monitor()
         if self.estado.get("forms", True) and self.forms.exists():
