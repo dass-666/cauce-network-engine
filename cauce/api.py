@@ -33,7 +33,8 @@ from .policy import PolicyError, RotationDisabled
 from .routing import RouteError
 from .sessions import SessionError
 from .status import MAX_EVENTS, connectivity_view, events_view, routers_view, sessions_view
-from .tokens import SCOPE_ADMIN, SCOPE_READ, SCOPE_REVIEW, SCOPE_SESSION, AccessLog, Principal, TokenError, TokenStore
+from .tokens import (ISSUED_PREFIX, SCOPE_ADMIN, SCOPE_ISSUER, SCOPE_READ, SCOPE_REVIEW, SCOPE_SESSION, AccessLog,
+                     Principal, TokenError, TokenStore)
 
 
 def _allowed(have: str, need: str) -> bool:
@@ -158,20 +159,20 @@ class CauceAPI:
         def sess_register(req, m, q, body):
             p = _session_principal(req)
             s = e.sessions.register(p.token_id, p.name, body)
-            return e.sessions.view(s), 201
+            return dict(e.sessions.view(s), network_gate=e.network_gate()), 201
 
         @r("GET", P + r"/sessions/(?P<sid>bs_[0-9a-f]{12})", SCOPE_SESSION)
         def sess_get(req, m, q, body):
             p = _session_principal(req, owner_only=False)
             e.sessions.evaluate()
             s = e.sessions.get(m["sid"], p.token_id, admin=p.scope == SCOPE_ADMIN)
-            return e.sessions.view(s)
+            return dict(e.sessions.view(s), network_gate=e.network_gate())
 
         @r("POST", P + r"/sessions/(?P<sid>bs_[0-9a-f]{12})/heartbeat", SCOPE_SESSION)
         def sess_heartbeat(req, m, q, body):
             p = _session_principal(req)
             s = e.sessions.heartbeat(m["sid"], p.token_id, body)
-            return e.sessions.view(s)
+            return dict(e.sessions.view(s), network_gate=e.network_gate())
 
         @r("DELETE", P + r"/sessions/(?P<sid>bs_[0-9a-f]{12})", SCOPE_SESSION)
         def sess_close(req, m, q, body):
@@ -237,9 +238,169 @@ class CauceAPI:
             cerradas = e.sessions.close_for_revoked_owner(rec["id"])
             return dict(rec, sessions_closed=len(cerradas)) if cerradas else rec
 
+        # --- E17b · emisor (Monitor): credenciales «session» de corta vida para el puesto Forms aislado ---------
+        @r("GET", P + "/issued-sessions", SCOPE_ISSUER)
+        def issued_list(req, m, q, body):
+            p = req._cauce_principal
+            return {"issued": self.tokens.issued_by(p.token_id)}
+
+        @r("POST", P + "/issued-sessions", SCOPE_ISSUER)
+        def issued_create(req, m, q, body):
+            p = req._cauce_principal
+            extra = sorted(set(body) - {"name", "ttl_s"})
+            if extra:
+                raise ApiError(400, "unsupported_field", f"Campo no admitido: {', '.join(extra)}")
+            name = str(body.get("name") or "")
+            if not name.startswith(ISSUED_PREFIX):
+                raise ApiError(400, "invalid_name", f"El nombre debe empezar por {ISSUED_PREFIX}")
+            rec, secret = self.tokens.create(name, SCOPE_SESSION, issued_by=p.token_id,
+                                             ttl_s=float(body.get("ttl_s") or 12 * 3600))
+            e.audit.record("token.issued", f"{p.name} emitió una credencial session para {rec['name']}",
+                           grant_id=rec["id"], name=rec["name"], issuer=p.token_id, expires_at=rec.get("expires_at"))
+            return dict(rec, token=secret, note="Este es el único momento en que se muestra el token."), 201
+
+        @r("DELETE", P + r"/issued-sessions/(?P<tid>[0-9a-f]{8})", SCOPE_ISSUER)
+        def issued_revoke(req, m, q, body):
+            p = req._cauce_principal
+            mine = {t["id"] for t in self.tokens.issued_by(p.token_id)}
+            if m["tid"] not in mine:
+                raise ApiError(403, "not_issuer", "Solo se pueden revocar las credenciales que emitió esta credencial")
+            rec = self.tokens.revoke(m["tid"])
+            e.audit.record("token.revoked", f"Credencial revocada por su emisor: {rec['name']}", grant_id=rec["id"],
+                           name=rec["name"], issuer=p.token_id)
+            cerradas = e.sessions.close_for_revoked_owner(rec["id"])
+            return dict(rec, sessions_closed=len(cerradas))
+
         @r("GET", P + "/diagnostics")
         def diag(req, m, q, body):
             return e.diagnostics()
+
+        # --- E17 · pantalla «Conexiones» (solo admin: muestra IP, adaptadores y operaciones de todos) ---------
+        @r("GET", P + "/management")
+        def management(req, m, q, body):
+            from .vista_gestion import management_view
+            self._only_params(q, ())
+            return management_view(e)
+
+        # --- E18 · continuidad: principal/respaldo y consultas seguras a un servicio propio -------------------
+        def _cont(fn):
+            from .continuidad import ContinuidadError
+            try:
+                return fn()
+            except ContinuidadError as err:
+                raise ApiError(err.status, err.code, err.message)
+
+        @r("GET", P + "/status/continuity", SCOPE_READ)
+        def status_continuity(req, m, q, body):
+            self._only_params(q, ())
+            return dict(e.continuity.status_view(), schema="cauce.continuity/1", api=API_VERSION)
+
+        @r("GET", P + "/continuity/source", SCOPE_ISSUER)
+        def cont_source(req, m, q, body):
+            return e.continuity.source_for_consumer()
+
+        @r("GET", P + "/continuity")
+        def cont_view(req, m, q, body):
+            return e.continuity.view()
+
+        @r("POST", P + "/continuity")
+        def cont_cfg(req, m, q, body):
+            return _cont(lambda: e.continuity.configure(body, str(body.get("actor") or "operador")))
+
+        @r("POST", P + r"/continuity/(?P<action>[a-z]+)")
+        def cont_action(req, m, q, body):
+            if m["action"] not in ("start", "stop", "query"):
+                raise ApiError(404, "not_found", "Acción inexistente: start | stop | query")
+            actor = str(body.get("actor") or "operador")
+            if m["action"] == "start":
+                return _cont(lambda: e.continuity.start(actor))
+            if m["action"] == "stop":
+                return _cont(lambda: e.continuity.stop(actor))
+            return _cont(lambda: {"consulta": e.continuity.consulta(manual=True), "estado": e.continuity.view()})
+
+        @r("GET", P + "/status/remote-nodes", SCOPE_READ)
+        def status_remote_nodes(req, m, q, body):
+            from . import nodos_remotos as NR
+            self._only_params(q, ())
+            return NR.status_view(e.cfg["data_dir"], time.time())
+
+        @r("GET", P + "/remote-nodes")
+        def remote_nodes(req, m, q, body):
+            from .vista_gestion import remote_nodes_view
+            self._only_params(q, ())
+            return remote_nodes_view(e.cfg["data_dir"], time.time())
+
+        # --- E20 · gestión de nodos remotos: órdenes para el publicador (el motor no habla con los nodos) --------
+        def _order(op, node_id, body, **kw):
+            from . import nodos_remotos as NR
+            actor = str(body.get("actor") or "operador")
+            try:
+                res = NR.submit_order(e.cfg["data_dir"], op, node_id, actor, **kw)
+            except NR.OrderError as err:
+                raise ApiError(err.status, err.code, err.message)
+            # la auditoría NUNCA lleva la credencial
+            e.audit.record("remote.order", f"{actor[:40]}: {op} del nodo {node_id}", node_id=node_id, op=op,
+                           order_id=res["order_id"], actor=actor[:40])
+            return res, 202
+
+        @r("POST", P + "/remote-nodes")
+        def remote_register(req, m, q, body):
+            extra = sorted(set(body) - {"id", "url", "name", "token", "actor"})
+            if extra:
+                raise ApiError(400, "unsupported_field", f"Campo no admitido: {', '.join(extra)}")
+            return _order("register", str(body.get("id") or ""), body, url=body.get("url"), name=body.get("name"),
+                          token=body.get("token"))
+
+        @r("DELETE", P + r"/remote-nodes/(?P<nid>[a-z0-9_-]{2,32})")
+        def remote_remove(req, m, q, body):
+            return _order("remove", m["nid"], body if isinstance(body, dict) else {})
+
+        @r("POST", P + r"/remote-nodes/(?P<nid>[a-z0-9_-]{2,32})/name")
+        def remote_name(req, m, q, body):
+            return _order("rename", m["nid"], body, name=body.get("name"))
+
+        @r("POST", P + r"/remote-nodes/(?P<nid>[a-z0-9_-]{2,32})/queries")
+        def remote_queries(req, m, q, body):
+            extra = sorted(set(body) - {"action", "interval_s", "actor"})
+            if extra:
+                raise ApiError(400, "unsupported_field", f"Campo no admitido: {', '.join(extra)}")
+            return _order("queries", m["nid"], body, queries=body.get("action"), interval_s=body.get("interval_s"))
+
+        @r("GET", P + "/capabilities")
+        def caps(req, m, q, body):
+            from .capacidades import capabilities
+            return capabilities(e.mode, e.rotation_enabled, e.watcher.view() if e.watcher else {})
+
+        @r("POST", P + "/discovery/refresh")
+        def rediscover(req, m, q, body):
+            e.refresh("manual")
+            e.health.check_all(force=True)
+            e.update_recovery()
+            return {"connections": len(e.connections()), "found": len(e._all_found), "last": e.last_refresh}
+
+        @r("POST", P + r"/connections/(?P<cid>[\w.:-]+)/policy")
+        def policy(req, m, q, body):
+            extra = sorted(set(body) - {"use", "actor"})
+            if extra:
+                raise ApiError(400, "unsupported_field", f"Campo no admitido: {', '.join(extra)}")
+            return e.set_policy(m["cid"], str(body.get("use") or ""), str(body.get("actor") or "operador"))
+
+        @r("GET", P + "/route-probe")
+        def route_probe(req, m, q, body):
+            self._only_params(q, ("host", "port"))
+            host = q.get("host", [""])[0]
+            try:
+                port = int(q.get("port", ["443"])[0])
+            except ValueError:
+                raise ApiError(400, "invalid_request", "puerto inválido")
+            return e.route_probe(host, port)
+
+        @r("POST", P + r"/operations/interrupted/(?P<tid>tk_[0-9a-f]+)/resolve")
+        def resolve_interrupted(req, m, q, body):
+            try:
+                return e.journal.resolve(m["tid"], str(body.get("actor") or "operador"))
+            except KeyError:
+                raise ApiError(404, "unknown_task", "No hay ninguna tarea interrumpida con ese id")
 
         @r("GET", P + "/connections")
         def conns(req, m, q, body):
@@ -368,6 +529,26 @@ class CauceAPI:
                 e.health.check(c)
             return {"connection_id": m["cid"], "state": st}
 
+        @self._route("POST", f"/api/{API_VERSION}/sim/phone/(?P<action>[a-z]+)")
+        def sim_phone(req, m, q, body):
+            """E17 · [SIMULACIÓN] enchufar/desenchufar un teléfono por USB (anclaje) para ver la detección en caliente."""
+            if m["action"] not in ("plug", "unplug"):
+                raise ApiError(400, "invalid_request", "acción: plug | unplug")
+            from .models import Kind
+            from .simulator import SimLink
+            if m["action"] == "plug":
+                sim.plug(SimLink("sim-usb", "SIM Teléfono USB (anclaje)", Kind.TETHER, "192.168.42.129", "192.168.42.1",
+                                 "203.0.113.77", 60, "up", 70.0, mac="02:00:00:00:42:01"))
+            else:
+                sim.unplug("sim-usb")
+            e.audit.record("sim.phone", f"[SIMULACIÓN] teléfono USB: {m['action']}", action=m["action"])
+            e.refresh("aviso_del_sistema")
+            c = e.connection("sim-usb")
+            if c:
+                e.health.check(c)
+            e.update_recovery()
+            return {"action": m["action"]}
+
     def _route_payload(self, lease) -> dict[str, Any]:
         d = lease.to_dict()
         d["bind"] = {"source_ip": lease.local_ip, "source_port": 0,
@@ -445,6 +626,15 @@ class CauceAPI:
                     return self._send(h, 401, "<h1>Cauce</h1><p>Abre el panel con <code>cauce panel</code> "
                                       "(incluye el token de sesión en la URL).</p>".encode("utf-8"), "text/html; charset=utf-8")
                 with open(os.path.join(WEB_DIR, "index.html"), "rb") as fh:
+                    html = fh.read().replace(b"__CAUCE_TOKEN__", self.token.encode())
+                return self._send(h, 200, html, "text/html; charset=utf-8")
+            if method == "GET" and url.path == "/conexiones":
+                # E17: pantalla central de conexiones. Mismo token de sesión (admin) que el panel.
+                t = parse_qs(url.query).get("t", [""])[0]
+                if not hmac.compare_digest(t, self.token):
+                    return self._send(h, 401, "<h1>Cauce</h1><p>Abre «Conexiones» desde el acceso de Cauce "
+                                      "(incluye el token de sesión en la URL).</p>".encode("utf-8"), "text/html; charset=utf-8")
+                with open(os.path.join(WEB_DIR, "conexiones.html"), "rb") as fh:
                     html = fh.read().replace(b"__CAUCE_TOKEN__", self.token.encode())
                 return self._send(h, 200, html, "text/html; charset=utf-8")
             if not url.path.startswith(f"/api/{API_VERSION}/"):

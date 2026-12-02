@@ -125,7 +125,7 @@ def otras_paradas() -> list[str]:
         o = C.en_uso(lab)
         if o:
             err.append(f"{nombre} está en uso ({lab}: {o.get('quien')}, PID {o.get('pid')}): espera a que termine")
-        ocupados = [p for p in puertos if C.puerto_ocupado(p)]
+        ocupados = [] if os.environ.get("CAUCE_E10_OMITIR_PUERTOS_RC") else [p for p in puertos if C.puerto_ocupado(p)]
         if ocupados:
             err.append(f"puertos de {nombre} en uso {ocupados}: detenla antes ({como})")
     return err

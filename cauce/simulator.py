@@ -90,6 +90,8 @@ class SimulatedNetwork:
                 link=link, mac=l.mac, ipv4=[l.local_ip] if link == LinkState.UP else [],
                 gateway=l.gateway if link == LinkState.UP else None, route_metric=l.metric,
                 public_ip=l.public_ip if link == LinkState.UP else None, source="simulated",
+                bus="usb" if l.kind in (Kind.TETHER, Kind.MOBILE) else "pci", physical=True,
+                media_connected=link == LinkState.UP,
             ))
         return out
 

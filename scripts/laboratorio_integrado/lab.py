@@ -288,6 +288,8 @@ def limpiar_sobrantes_del_laboratorio(ne) -> dict:
 NOMBRE_CREDENCIAL_REVIEW = "monitor-lab-revisiones"
 # E10: credencial «session» del puesto Forms NATIVO del laboratorio (no empieza por los prefijos que se limpian solos)
 NOMBRE_CREDENCIAL_FORMS = "forms-lab-puesto"
+# E17b: credencial EMISORA de Monitor: solo emite y revoca credenciales «session» de corta vida del puesto aislado
+NOMBRE_CREDENCIAL_EMISOR = "monitor-lab-emisor"
 
 
 def _validar_dentro_del_laboratorio(d: Path, archivo: Path) -> None:
@@ -610,13 +612,21 @@ class Lab:
         """Credencial de Network Engine para Monitor, creada con la orden oficial y guardada protegida (DPAPI en
         Windows) dentro de la carpeta del laboratorio. Nunca admin: la API no crea credenciales admin."""
         # E10: «session» SOLO para el puesto Forms nativo del laboratorio; nunca admin (la API no crea credenciales admin)
-        if ambito not in ("read", "review") and not (ambito == "session" and nombre == NOMBRE_CREDENCIAL_FORMS):
+        permitido = (ambito in ("read", "review") or (ambito == "session" and nombre == NOMBRE_CREDENCIAL_FORMS)
+                     or (ambito == "issuer" and nombre == NOMBRE_CREDENCIAL_EMISOR))
+        if not permitido:
             raise ValueError(f"ámbito no permitido: {ambito} para {nombre}")
         _validar_dentro_del_laboratorio(self.d, archivo)
-        r = subprocess.run([sys.executable, "-m", "cauce", "--config", str(self.datos("network-engine", "config.json")),
-                            "token", "create", "--name", nombre, "--scope", ambito, "--out", str(archivo)],
-                           cwd=str(self.ne), capture_output=True, text=True, env=entorno_limpio({}))
-        return r.returncode == 0 and archivo.exists()
+        # E17b: recién arrancado, el motor abre su puerto ANTES de dejar api.token; la orden falla («el motor no está en
+        # marcha») si llega en ese hueco. Visto en la CI (credencial_read: False) y en la MSI. Se reintenta unos segundos.
+        for intento in range(6):
+            r = subprocess.run([sys.executable, "-m", "cauce", "--config", str(self.datos("network-engine", "config.json")),
+                                "token", "create", "--name", nombre, "--scope", ambito, "--out", str(archivo)],
+                               cwd=str(self.ne), capture_output=True, text=True, env=entorno_limpio({}))
+            if r.returncode == 0 and archivo.exists():
+                return True
+            time.sleep(1.5)
+        return False
 
     def iniciar_ne(self) -> bool:
         modo = self.estado.get("modo", "simulado")
@@ -770,6 +780,11 @@ class Lab:
         revisiones = self.datos("monitor-revisiones.token")
         if det["network_engine"] and not revisiones.exists():
             det["credencial_review"] = self.crear_credencial(revisiones, NOMBRE_CREDENCIAL_REVIEW, "review")
+        # E17b · con el puesto aislado: Monitor entrega a CADA sesión del puesto su propia credencial «session» de corta
+        # vida y la revoca al cerrar; para eso recibe una credencial «issuer» (no puede hacer nada más).
+        emisor = self.datos("monitor-emisor.token")
+        if det["network_engine"] and self.puesto_aislado() and not emisor.exists():
+            det["credencial_emisor"] = self.crear_credencial(emisor, NOMBRE_CREDENCIAL_EMISOR, "issuer")
         decir("  Monitor …")
         det["monitor"] = self.iniciar_monitor()
         if self.estado.get("forms", True) and self.forms.exists():

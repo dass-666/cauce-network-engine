@@ -124,6 +124,11 @@ class BrowserSession:
     human_reason: Optional[str] = None
     restored: bool = False                   # vuelve de un reinicio del motor y aún no ha latido desde entonces
     local_review: Optional[str] = None       # E10: none | pending (lo último que declaró el dueño); None = no lo informa
+    # E17: recuperar la CONEXIÓN no es conservar la SESIÓN. Corte (de red o del motor), vuelta y último latido «ok».
+    break_at: Optional[float] = None
+    break_reason: Optional[str] = None       # network | engine_restart
+    back_at: Optional[float] = None
+    last_ok_at: Optional[float] = None
 
 
 # Función que devuelve el estado de red de una conexión (o global si es None):
@@ -253,7 +258,8 @@ class SessionRegistry:
                                heartbeat_timeout_s=float(d["heartbeat_timeout_s"]), registered_at=d["registered_at"],
                                last_heartbeat=None, heartbeats=d["heartbeats"], state="stale", reason="engine_restarted",
                                state_since=now, operation=d["operation"], requires_human=d["requires_human"],
-                               human_reason=d["human_reason"], restored=True)
+                               human_reason=d["human_reason"], restored=True,
+                               break_at=now, break_reason="engine_restart", back_at=now)
             s.registered_at = now          # el plazo de latido cuenta desde el reinicio, no desde el registro original
             if d["operation"] == "in_progress" and not s.requires_human:
                 # El resultado de esa operación es desconocido: el reinicio NUNCA la da por buena ni la repite.
@@ -262,7 +268,7 @@ class SessionRegistry:
                 # El respaldo es anterior al último cambio: lo que pasó después es desconocido.
                 s.requires_human, s.human_reason = True, "state_recovered_from_backup"
             if now - ref > self.restore_max_age_s:
-                v = self.view(s)
+                v = self._closed_view(s)
                 self._closed.appendleft({**v, "state": "closed", "phase": "cerrada", "reason": "expired_after_restart",
                                          "closed_at": now})
                 self._park(s, now)
@@ -272,7 +278,7 @@ class SessionRegistry:
                 self._sessions[s.id] = s
                 restored.append(s)
             else:                                           # p. ej. se redujo sessions.max: nunca se pierde en silencio
-                self._closed.appendleft({**self.view(s), "state": "closed", "phase": "cerrada",
+                self._closed.appendleft({**self._closed_view(s), "state": "closed", "phase": "cerrada",
                                          "reason": "over_limit_after_restart", "closed_at": now})
                 self._park(s, now)
                 expired.append(s)
@@ -342,7 +348,7 @@ class SessionRegistry:
                 # nueva (un nuevo registro nunca la borra).
                 replace_reason = "replaced_after_restart" if prev.restored else "replaced_by_owner"
                 del self._sessions[prev.id]
-                self._closed.appendleft({**self.view(prev), "state": "closed", "phase": "cerrada",
+                self._closed.appendleft({**self._closed_view(prev), "state": "closed", "phase": "cerrada",
                                          "reason": replace_reason, "closed_at": now})
                 replaced = prev
                 if prev.requires_human:
@@ -420,6 +426,8 @@ class SessionRegistry:
                 raise SessionError(429, "heartbeat_too_frequent",
                                    f"Latidos como máximo cada {MIN_HEARTBEAT_INTERVAL_S} s")
             s.last_heartbeat, s.reported, s.error_code = now, status, code
+            if status == "ok":
+                s.last_ok_at = now
             op_changed = op is not None and op != s.operation
             if op is not None:
                 s.operation = op
@@ -438,7 +446,7 @@ class SessionRegistry:
         with self._lock:
             s = self._owned(sid, token_id, admin)
             del self._sessions[sid]
-            v = self.view(s)
+            v = self._closed_view(s)
             self._closed.appendleft({**v, "state": "closed", "phase": "cerrada", "reason": reason,
                                      "closed_at": self.clock()})
             self._park(s, self.clock())
@@ -467,7 +475,7 @@ class SessionRegistry:
                     s.requires_human, s.human_reason = True, "credential_revoked_during_operation"
                 del self._sessions[s.id]
                 now = self.clock()
-                self._closed.appendleft({**self.view(s), "state": "closed", "phase": "cerrada",
+                self._closed.appendleft({**self._closed_view(s), "state": "closed", "phase": "cerrada",
                                          "reason": "credential_revoked", "closed_at": now})
                 self._park(s, now)
                 out.append((s.id, s.label, s.requires_human))
@@ -628,12 +636,16 @@ class SessionRegistry:
                     # Sin latidos durante demasiado tiempo: se cierra como caducada (no se autoriza ni repite nada;
                     # la marca de intervención humana se conserva en el historial y en la auditoría).
                     del self._sessions[s.id]
-                    self._closed.appendleft({**self.view(s), "state": "closed", "phase": "cerrada",
+                    self._closed.appendleft({**self._closed_view(s), "state": "closed", "phase": "cerrada",
                                              "reason": "expired", "closed_at": now})
                     self._park(s, now)
                     expired.append(s)
             for s in self._sessions.values():
                 state, reason, net = self._compute(s, now)
+                if net == "down" and s.network_state != "down":
+                    s.break_at, s.break_reason, s.back_at = now, "network", None
+                elif net in ("ok", "degraded") and s.network_state == "down" and s.break_at is not None:
+                    s.back_at = now
                 s.network_state = net
                 if state != s.state or reason != s.reason:
                     old = s.state
@@ -706,7 +718,43 @@ class SessionRegistry:
             "local_review": s.local_review,          # E10: lo que declara el dueño (none|pending|null)
             "recovered": ({"from": s.recovered_from, "age_s": round(now - s.recovered_at, 1)}
                           if s.recovered_at is not None and now - s.recovered_at <= RECOVERED_WINDOW_S else None),
+            "continuity": self.continuity(s, now),
         }
+
+    def _closed_view(self, s: BrowserSession) -> dict[str, Any]:
+        """Vista guardada en el historial de cerradas: el formato de RC3 (sin la continuidad de E17)."""
+        v = self.view(s)
+        v.pop("continuity", None)
+        return v
+
+    @staticmethod
+    def continuity(s: BrowserSession, now: float) -> dict[str, Any]:
+        """E17: dos preguntas distintas. ¿Volvió la CONEXIÓN? (lo mide el motor) y ¿se CONSERVÓ la sesión? (solo lo
+        puede confirmar su dueño con un latido «ok» POSTERIOR a la vuelta, con el mismo id de sesión)."""
+        if s.break_at is None:
+            conn = "sin_cortes"
+        elif s.back_at is None:
+            conn = "caida"
+        else:
+            conn = "recuperada"
+        lost_codes = ("session_expired", "browser_closed")
+        if s.reported == "error" and s.error_code in lost_codes:
+            sess, why = "perdida", f"el dueño informa {s.error_code}"
+        elif s.requires_human:
+            sess, why = "requiere_revision", s.human_reason or "revisión pendiente"
+        elif conn == "sin_cortes":
+            sess, why = "sin_cortes", "no ha habido cortes desde que se registró"
+        elif conn == "caida":
+            sess, why = "en_espera", "la red sigue caída: aún no se puede saber si la sesión sigue viva"
+        elif s.last_ok_at is not None and s.last_ok_at > s.back_at and s.reported == "ok":
+            sess, why = "conservada", "su dueño latió «ok» con la misma sesión después de la vuelta"
+        else:
+            sess, why = "sin_confirmar", "la conexión volvió, pero su dueño aún no ha confirmado la sesión"
+        return {"connection": conn, "session": sess, "explanation": why,
+                "break_reason": s.break_reason,
+                "break_age_s": None if s.break_at is None else round(now - s.break_at, 1),
+                "back_age_s": None if s.back_at is None else round(now - s.back_at, 1),
+                "last_ok_age_s": None if s.last_ok_at is None else round(now - s.last_ok_at, 1)}
 
     @staticmethod
     def phase(s: BrowserSession, now: float) -> str:

@@ -215,6 +215,13 @@ class CauceReadClient:
     def events(self, since: int = 0, limit: int = 200) -> dict:
         return self._c._call("GET", f"/status/events?since={int(since)}&limit={int(limit)}")
 
+    def continuity(self) -> dict:
+        return self._c._call("GET", "/status/continuity")
+
+    def remote_nodes(self) -> dict:
+        """E21: nodos remotos (qué nodo ejecuta cada consulta autorizada, estado e historial). Sin IP ni credenciales."""
+        return self._c._call("GET", "/status/remote-nodes")
+
     def sessions(self) -> dict:
         """Estado de las sesiones de navegador registradas (``cauce.sessions/1``)."""
         return self._c._call("GET", "/status/sessions")
@@ -238,6 +245,32 @@ class CauceReadClient:
     def _unknown(reason: str) -> dict:
         return {"schema": "cauce.connectivity/1", "state": "engine_unreachable", "usable": None,
                 "reason": reason, "connections": []}
+
+
+class CauceIssuerClient:
+    """E17b · Cliente del EMISOR (Monitor): emite y revoca credenciales ``session`` de corta vida para el puesto Forms
+    aislado. No tiene ningún otro método; cualquier otra ruta respondería 403."""
+
+    def __init__(self, token: str, host: str = "127.0.0.1", port: int = DEFAULT_API_PORT, timeout: float = 5.0):
+        self._c = CauceClient(token, host, port, timeout)
+
+    @classmethod
+    def from_token_file(cls, token_path: str, port: int = DEFAULT_API_PORT, **kw) -> "CauceIssuerClient":
+        from .secrets_store import read_secret
+        return cls(read_secret(token_path), port=port, **kw)
+
+    def issue(self, name: str, ttl_s: float) -> dict:
+        return self._c._call("POST", "/issued-sessions", {"name": name, "ttl_s": ttl_s})
+
+    def revoke(self, token_id: str) -> dict:
+        return self._c._call("DELETE", f"/issued-sessions/{token_id}")
+
+    def issued(self) -> list[dict]:
+        return self._c._call("GET", "/issued-sessions")["issued"]
+
+    def continuity_source(self) -> dict:
+        """E18b: IP de origen de la ruta de continuidad (solo si las consultas seguras están activas)."""
+        return self._c._call("GET", "/continuity/source")
 
 
 class CauceSessionClient:

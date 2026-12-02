@@ -37,7 +37,13 @@ SCOPE_SESSION = "session"   # solo rutas /sessions: registrar UNA sesión de nav
 # E8: solo ver y resolver revisiones pendientes (centro de revisiones de Monitor). Mínimo privilegio: no crea
 # credenciales, no toca rutas ni tareas, no apaga el motor, no lee la red.
 SCOPE_REVIEW = "review"
-CREATABLE_SCOPES = (SCOPE_READ, SCOPE_SESSION, SCOPE_REVIEW)  # un token admin nunca se crea por la API
+# E17b: el EMISOR (Monitor) solo puede crear credenciales «session» de corta vida para el puesto Forms aislado
+# (nombre «puesto-…», con caducidad) y revocar las que él emitió. No lee la red, no ve rutas ni crea otros permisos.
+SCOPE_ISSUER = "issuer"
+CREATABLE_SCOPES = (SCOPE_READ, SCOPE_SESSION, SCOPE_REVIEW, SCOPE_ISSUER)  # un token admin nunca se crea por la API
+ISSUED_PREFIX = "puesto-"
+ISSUED_MAX_ACTIVE = 2          # por emisor: la sesión actual del puesto y, como mucho, una que se está cerrando
+ISSUED_MAX_TTL_S = 25 * 3600
 MAX_TOKENS = 20
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,31}$")
 _TOKEN_RE = re.compile(r"^cr1\.([0-9a-f]{8})\.([A-Za-z0-9_-]{20,128})$")
@@ -217,7 +223,8 @@ class TokenStore:
                     "lock_recorded_on_disk": self._marker_written}
 
     # --- administración -------------------------------------------------
-    def create(self, name: str, scope: str = SCOPE_READ) -> tuple[dict[str, Any], str]:
+    def create(self, name: str, scope: str = SCOPE_READ, issued_by: Optional[str] = None,
+               ttl_s: Optional[float] = None) -> tuple[dict[str, Any], str]:
         if scope not in CREATABLE_SCOPES:
             raise TokenError(400, "invalid_scope", f"Permiso no permitido: {scope!r} (solo {', '.join(CREATABLE_SCOPES)})")
         if not isinstance(name, str) or not _NAME_RE.match(name):
@@ -236,6 +243,18 @@ class TokenStore:
             secret = secrets.token_urlsafe(32)
             rec = {"id": tid, "name": name, "scope": scope, "created_at": round(time.time(), 3),
                    "revoked_at": None, "hash": _hash(secret)}
+            if issued_by is not None:
+                if scope != SCOPE_SESSION or not name.startswith(ISSUED_PREFIX):
+                    raise TokenError(403, "issuer_not_allowed", "Un emisor solo crea credenciales session «puesto-…»")
+                mine = [t for t in active if t.get("issued_by") == issued_by]
+                if len(mine) >= ISSUED_MAX_ACTIVE:
+                    raise TokenError(409, "too_many_issued", f"Este emisor ya tiene {ISSUED_MAX_ACTIVE} credenciales activas")
+                rec["issued_by"] = issued_by
+            if ttl_s is not None:
+                ttl = float(ttl_s)
+                if not (60 <= ttl <= ISSUED_MAX_TTL_S):
+                    raise TokenError(400, "invalid_ttl", f"ttl_s entre 60 y {ISSUED_MAX_TTL_S}")
+                rec["expires_at"] = round(time.time() + ttl, 3)
             self._tokens[tid] = rec
             try:
                 self._write_verified()
@@ -299,7 +318,12 @@ class TokenStore:
         u = self._usage.get(rec["id"], {})
         return {"id": rec["id"], "name": rec["name"], "scope": rec["scope"], "created_at": rec["created_at"],
                 "revoked_at": rec.get("revoked_at"), "revocation_pending": rec["id"] in self._pending,
-                "last_used": u.get("last_used"), "requests": u.get("requests", 0)}
+                "last_used": u.get("last_used"), "requests": u.get("requests", 0),
+                "issued_by": rec.get("issued_by"), "expires_at": rec.get("expires_at")}
+
+    def issued_by(self, issuer_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return [self._public(t) for t in self._tokens.values() if t.get("issued_by") == issuer_id]
 
     def list(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -323,6 +347,8 @@ class TokenStore:
                 raise TokenError(401, "unauthorized", "Falta token válido (Authorization: Bearer ...)")
             if rec.get("revoked_at"):
                 raise TokenError(401, "token_revoked", "Credencial revocada")
+            if rec.get("expires_at") and time.time() > rec["expires_at"]:
+                raise TokenError(401, "token_expired", "Credencial caducada")
             u = self._usage.setdefault(tid, {"requests": 0, "last_used": None})
             u["requests"] += 1
             u["last_used"] = round(time.time(), 3)
