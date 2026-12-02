@@ -78,7 +78,7 @@ def crear() -> int:
             z.writestr("manifiesto.json", json.dumps(man, ensure_ascii=False, indent=2))
             for f in ARCHIVOS_INSTALADOR:
                 z.write(PAQUETE_DIR / f, f)
-            for doc in ("CANDIDATA_E14.md", "ACTUALIZACION_E14.md"):
+            for doc in ("CANDIDATA_E14.md", "ACTUALIZACION_E14.md", "ORDEN_FUSION_E14.md"):
                 if (RAIZ / "docs" / doc).exists():
                     z.write(RAIZ / "docs" / doc, doc)
     zpath.with_suffix(".zip.sha256").write_text(f"{sha256(zpath)}  {zpath.name}\n", "utf-8")

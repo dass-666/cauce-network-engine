@@ -80,8 +80,7 @@ if ($Modo -eq 'nueva') {
     if ($rc -ne 0) { Falla "la instalación terminó con código $rc (lo instalado queda solo dentro de $dest)" $rc }
     # lanzador con el MISMO entorno para usar esta instalación después (iniciar, detener, respaldar, …)
     $cmd = "@echo off`r`nrem Ejecuta e14.py de ESTA instalación con su propio entorno. Ejemplo: ejecutar.cmd iniciar --real`r`nsetlocal`r`n" +
-        "set `"CAUCE_E14_LAB=$lab`"`r`nset `"CAUCE_E10_RESPALDOS=$resp`"`r`nset `"PIP_CACHE_DIR=$perfil\pip`"`r`nset `"npm_config_cache=$perfil
-pm`"`r`nset `"CAUCE_E14_SIN_MIGRAR=1`"`r`nset `"CAUCE_E14_SIN_AISLAR=1`"`r`nset `"CAUCE_E10_DESPLAZAMIENTO=400`"`r`n" +
+        "set `"CAUCE_E14_LAB=$lab`"`r`nset `"CAUCE_E10_RESPALDOS=$resp`"`r`nset `"PIP_CACHE_DIR=$perfil\pip`"`r`nset `"npm_config_cache=$perfil\npm`"`r`nset `"CAUCE_E14_SIN_MIGRAR=1`"`r`nset `"CAUCE_E14_SIN_AISLAR=1`"`r`nset `"CAUCE_E10_DESPLAZAMIENTO=400`"`r`n" +
         "python `"$clon2\scripts\e14\e14.py`" %*`r`n"
     [IO.File]::WriteAllText((Join-Path $dest 'ejecutar.cmd'), $cmd, (New-Object Text.UTF8Encoding($false)))
     Write-Host "`nInstalación nueva lista en $dest. Para usarla: $dest\ejecutar.cmd iniciar --real  ."

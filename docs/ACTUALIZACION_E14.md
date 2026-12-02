@@ -59,3 +59,9 @@ python e14.py instalar --esperado <commit anterior>
 - No se exportan en claro: el respaldo lleva los archivos `node-<id>.token` tal como los guarda el coordinador (DPAPI, ligados al usuario de Windows).
 - Restaurar en **otro usuario o equipo** no puede descifrarlas: el nodo aparecerá con «Error» y hay que volver a registrarlo (el nodo emite una credencial nueva).
 - Las órdenes pendientes de la pantalla (que llevan una credencial) no entran en los respaldos y caducan a los 10 min.
+
+## Forms en una instalación nueva
+
+**Una instalación nueva NO incluye el aislamiento operativo de Forms**: no crea la cuenta restringida ni `C:\CauceConector`, y Forms corre sin aislar (solo datos ficticios, solo laboratorio). El aislamiento operativo existe únicamente en la instalación original de E14; `ACTUALIZAR_CANDIDATA.cmd` no lo toca en una instalación nueva. No use una instalación nueva para validar el aislamiento ni para datos reales.
+
+Orden de fusión de los PR: `ORDEN_FUSION_E14.md`.

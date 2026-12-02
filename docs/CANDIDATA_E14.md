@@ -73,6 +73,8 @@ python e14.py restaurar <zip>                                  # exige la huella
 odos-coordinador`, dentro del respaldo (credenciales cifradas con DPAPI, nunca en claro). En otro usuario o equipo hay que
   volver a registrar los nodos. Si no está o no arranca, Cauce funciona igual. Paquete instalable y actualización: `ACTUALIZACION_E14.md`.
 
+**Instalación nueva (paquete): sin el aislamiento operativo de Forms** (ni cuenta restringida ni `C:\CauceConector`); solo laboratorio. Orden de fusión de los PR: `ORDEN_FUSION_E14.md`.
+
 ## 5. Bloqueos pendientes de validación física (no resueltos)
 
 1. **Dos enlaces de internet a la vez de forma permanente**: Wi‑Fi + teléfono por USB funcionó, pero Windows soltaba la Wi‑Fi
