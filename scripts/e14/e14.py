@@ -517,10 +517,32 @@ def _puesto_datos(orden: str, archivo: Path) -> dict:
     return d
 
 
+def _limpiar_volatiles_nodos() -> None:
+    """Lo que NO debe viajar en un respaldo ni volver al restaurar: el PID del publicador (un PID viejo podría coincidir
+    con otro proceso vivo y el publicador «ya estaría en marcha») y las órdenes sin atender (llevan credenciales de
+    nodos, caducan a los 10 min). Solo se llama con el publicador detenido."""
+    d = _datos_ne()
+    pidf = d / "nodos_remotos_publicador.pid"
+    try:
+        if not _pid_vivo(int(pidf.read_text().strip())):
+            pidf.unlink()
+    except (OSError, ValueError):
+        pidf.unlink(missing_ok=True)
+    for f in (d / "nodos_ordenes").glob("*") if (d / "nodos_ordenes").is_dir() else []:
+        try:
+            n = f.stat().st_size
+            with open(f, "r+b") as fh:
+                fh.write(bytes(n))
+            f.unlink()
+        except OSError:
+            pass
+
+
 def respaldar(silencioso: bool = False) -> str:
     """Respaldo de E14. Con el puesto aislado, sus datos (registro de operaciones de Forms incluido) los empaqueta la
     propia cuenta restringida: si eso falla, el respaldo falla y lo dice (antes se omitían en silencio)."""
     aislado = modo_aislado() and _datos_puesto().is_dir()
+    _limpiar_volatiles_nodos()
     z = Path(E.respaldar(silencioso=True))
     det = None
     if aislado:
@@ -547,6 +569,7 @@ def restaurar(zpath: str) -> int:
     rc = E.restaurar(zpath)
     if rc != 0:
         return rc
+    _limpiar_volatiles_nodos()                    # un respaldo antiguo puede traer un PID o órdenes que ya no valen
     origen = E.e10_lab() / "datos" / DATOS_PUESTO
     if origen.is_dir():
         tmp = E.e10_lab() / "datos" / "puesto-restaurar.zip"

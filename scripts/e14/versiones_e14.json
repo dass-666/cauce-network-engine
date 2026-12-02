@@ -2,7 +2,7 @@
   "_nota": "Combinación E14 (candidato instalable, LABORATORIO, sin fusionar). Carpeta %USERPROFILE%\\cauce-lab-e14. Mismos puertos que E13 (los fija el aislamiento firmado): no corren a la vez. No sustituye a E11, E12 ni E13.",
   "network_engine": {
     "version": "0.2.0.dev0",
-    "rama": "claude/e13-validacion-final"
+    "rama": "claude/project-thread-ftl439"
   },
   "monitor": {
     "repo": "dass-666/cauce-monitor-engine",
