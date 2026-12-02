@@ -45,6 +45,7 @@ function Entorno([string]$lab, [string]$resp, [string]$perfil, [bool]$aislado) {
     $env:CAUCE_E14_LAB = $lab
     $env:CAUCE_E10_RESPALDOS = $resp
     if ($perfil) { $env:USERPROFILE = $perfil; $env:HOME = $perfil; $env:LOCALAPPDATA = Join-Path $perfil 'AppData\Local'; $env:APPDATA = Join-Path $perfil 'AppData\Roaming' }
+    if (-not $aislado -and $perfil) { $env:CAUCE_E10_DESPLAZAMIENTO = '400'; $env:CAUCE_E10_OMITIR_PUERTOS_RC = '1' }   # instalación nueva: puertos propios, sin mirar los de otra instalación en marcha
     if ($aislado) { Remove-Item Env:CAUCE_E14_SIN_AISLAR -ErrorAction SilentlyContinue } else { $env:CAUCE_E14_SIN_AISLAR = '1' }
 }
 function E14([string]$clon, [string[]]$args2) { & python (Join-Path $clon 'scripts\e14\e14.py') @args2 | Out-Host; return $LASTEXITCODE }
@@ -78,7 +79,7 @@ if ($Modo -eq 'nueva') {
     if ($rc -ne 0) { Falla "la instalación terminó con código $rc (lo instalado queda solo dentro de $dest)" $rc }
     # lanzador con el MISMO entorno para usar esta instalación después (iniciar, detener, respaldar, …)
     $cmd = "@echo off`r`nrem Ejecuta e14.py de ESTA instalación con su propio entorno. Ejemplo: ejecutar.cmd iniciar --real`r`nsetlocal`r`n" +
-        "set `"CAUCE_E14_LAB=$lab`"`r`nset `"CAUCE_E10_RESPALDOS=$resp`"`r`nset `"USERPROFILE=$perfil`"`r`nset `"HOME=$perfil`"`r`nset `"LOCALAPPDATA=$perfil\AppData\Local`"`r`nset `"APPDATA=$perfil\AppData\Roaming`"`r`nset `"CAUCE_E14_SIN_AISLAR=1`"`r`n" +
+        "set `"CAUCE_E14_LAB=$lab`"`r`nset `"CAUCE_E10_RESPALDOS=$resp`"`r`nset `"USERPROFILE=$perfil`"`r`nset `"HOME=$perfil`"`r`nset `"LOCALAPPDATA=$perfil\AppData\Local`"`r`nset `"APPDATA=$perfil\AppData\Roaming`"`r`nset `"CAUCE_E14_SIN_AISLAR=1`"`r`nset `"CAUCE_E10_DESPLAZAMIENTO=400`"`r`n" +
         "python `"$clon2\scripts\e14\e14.py`" %*`r`n"
     [IO.File]::WriteAllText((Join-Path $dest 'ejecutar.cmd'), $cmd, (New-Object Text.UTF8Encoding($false)))
     Write-Host "`nInstalación nueva lista en $dest. Para usarla: $dest\ejecutar.cmd iniciar --real  ."
