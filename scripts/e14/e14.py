@@ -251,6 +251,7 @@ def iniciar(abrir: bool = True, real: bool = False) -> int:
         E.decir(f"ERROR: el portal propio no respondió en {T.PUERTO_PORTAL}")
         detener()
         return 1
+    E.decir(iniciar_publicador_nodos())
     E.decir("")
     for k, u in urls().items():
         E.decir(f"  {k}: {u.split('#sesion=')[0]}")
@@ -283,7 +284,54 @@ def detener(forzar: bool = False) -> int:
     rc = E.lab_py("detener", *(["--forzar"] if forzar else []))
     E.decir(T.detener_portal())
     E.decir(detener_portal_citas())
+    E.decir(detener_publicador_nodos())
     return rc
+
+
+# ------------------------------------------------------------------ E20 · publicador de nodos remotos
+def _datos_ne() -> Path:
+    return E.e10_lab() / "datos" / "network-engine"
+
+
+def _coordinador_nodos() -> Path:
+    return Path(os.environ.get("CAUCE_NODOS_COORDINADOR") or (_home / "cauce-nodo-remoto"))
+
+
+def iniciar_publicador_nodos() -> str:
+    """Arranca (una sola vez) el publicador que alimenta «Conexiones → Nodos remotos». Sin coordinador instalado, no hace
+    nada. No abre puertos ni toca Windows: solo habla con los nodos que Diego registró, por Tailscale."""
+    coord = _coordinador_nodos()
+    if not (coord / "cauce" / "remote" / "coordinator.py").exists() or os.environ.get("CAUCE_E14_SIN_NODOS") == "1":
+        return "nodos remotos: sin coordinador instalado (no se inicia el publicador)"
+    pidf = _datos_ne() / "nodos_remotos_publicador.pid"
+    try:
+        if _pid_vivo(int(pidf.read_text().strip())):
+            return "nodos remotos: el publicador ya estaba en marcha"
+    except (OSError, ValueError):
+        pass
+    log = open(E.e10_lab() / "informes" / "nodos_remotos_publicador.log", "ab")
+    p = subprocess.Popen([sys.executable, str(AQUI / "nodos_remotos_publicador.py"), "--coordinador", str(coord),
+                          "--datos", str(_datos_ne())], cwd=str(RAIZ), stdout=log, stderr=log,
+                         creationflags=0x00000200 | 0x08000000 if E.WINDOWS else 0, start_new_session=not E.WINDOWS)
+    return f"nodos remotos: publicador iniciado (PID {p.pid})"
+
+
+def detener_publicador_nodos() -> str:
+    pidf = _datos_ne() / "nodos_remotos_publicador.pid"
+    try:
+        pid = int(pidf.read_text().strip())
+    except (OSError, ValueError):
+        return "nodos remotos: sin publicador"
+    if _pid_vivo(pid):
+        if E.WINDOWS:
+            subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
+        else:
+            os.kill(pid, 15)
+    try:
+        pidf.unlink()
+    except OSError:
+        pass
+    return f"nodos remotos: publicador detenido (PID {pid})"
 
 
 # ------------------------------------------------------------------ E15 · portal propio de citas

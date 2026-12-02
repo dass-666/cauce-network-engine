@@ -542,7 +542,8 @@ class NodosRemotosVistaTest(unittest.TestCase):
         d = tempfile.mkdtemp()
         self.assertFalse(remote_nodes_view(d, time.time())["configured"])
         now = time.time()
-        doc = {"updated_at": now - 5, "nodes": [{"id": "n1", "state": "online", "rtt_ms": 12.5, "address": "100.1.2.3:8790",
+        doc = {"updated_at": now - 5, "publisher": {"pid": os.getpid(), "tick_at": now - 1},
+               "nodes": [{"id": "n1", "state": "online", "rtt_ms": 12.5, "address": "100.1.2.3:8790", "checked_at": now - 5,
                "token": "cr1.secreto", "targets": ["a"], "interfaces": [{"name": "Ethernet", "kind": "ethernet", "ips": ["192.168.1.9"]}],
                "recent": [{"target": "a", "outcome": "ok", "total_ms": 1.2, "secreto": "x"}]}]}
         with open(os.path.join(d, "nodos_remotos.json"), "w", encoding="utf-8") as fh:

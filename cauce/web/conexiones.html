@@ -297,21 +297,62 @@ function render(d) {
 }
 async function refresh() { try { render(await api("GET", "/management")); renderRemote(await api("GET", "/remote-nodes")); } catch (e) { /* ya avisado */ } }
 const REMST = { online:["ok","Disponible"], offline:["bad","Sin respuesta"], unauthorized:["bad","Credencial rechazada"], mismatch:["bad","Identidad distinta"],
-  locked:["warn","Credenciales bloqueadas"], error:["bad","Error"], sin_actualizar:["warn","Sin actualizar"], desconocido:["gray","Desconocido"] };
+  locked:["warn","Credenciales bloqueadas"], error:["bad","Error"], sin_actualizar:["warn","Información antigua"], desconocido:["gray","Desconocido"] };
+const PUBST = { activo:["ok","Publicador activo"], sin_latidos:["warn","Publicador sin latidos"], detenido:["bad","Publicador detenido"], no_iniciado:["gray","Publicador no iniciado"] };
+const EVK = { desconexion:["bad","Desconexión"], recuperado:["ok","Recuperación"], restriccion:["warn","Restricción"], consultas:["info","Consultas"], registrado:["info","Registro"], retirado:["gray","Retirado"], cambio:["gray","Cambio"] };
+const ORDTXT = { register:"Registrar", remove:"Retirar", rename:"Nombre", queries:"Consultas" };
 function renderRemote(r) {
   const el = document.getElementById("remBody");
-  if (!r.configured) { el.innerHTML = `<p class="muted">${esc(r.note)}</p>`; return; }
-  el.innerHTML = `<p class="muted">${esc(r.note)} · estado de hace ${esc(r.age_s)} s</p>` + (r.nodes.map(n => `<div class="card" data-nodo="${esc(n.id)}" style="margin-bottom:10px">
-    <div class="row"><h3 style="flex:1">${esc(n.id)}${n.hostname ? " · " + esc(n.hostname) : ""}</h3>${tag(REMST[n.state] || ["gray", n.state])}</div>
-    <div class="kv"><span>Comunicación privada</span><span>Tailscale <small>${esc(n.address)}</small> · <b data-rtt="${esc(n.rtt_ms)}">${n.rtt_ms != null ? esc(n.rtt_ms) + " ms" : "—"}</b> ida y vuelta${n.version ? " · v" + esc(n.version) : ""}</span>
+  if (el.contains(document.activeElement) && document.activeElement.matches("input, textarea")) return;   // no pisa lo que se está escribiendo
+  const pub = r.publisher || {}; const ps = PUBST[pub.state] || ["gray", pub.state];
+  let h = `<div class="row" style="margin-bottom:8px"><span data-pub="${esc(pub.state)}">${tag(ps)}</span>
+    <small>${pub.state === "activo" ? "late hace " + esc(pub.age_s) + " s · PID " + esc(pub.pid) : esc(r.note || "")}</small>
+    ${pub.last_error ? `<small>último error: ${esc(pub.last_error)} (${esc(pub.errors)})</small>` : ""}</div>`;
+  if (pub.state !== "activo") h += `<p class="muted">Las órdenes que dé se quedan en cola hasta que el publicador esté activo (caducan a los 10 min). Se inicia con
+    «Iniciar» de E14 o con <code>nodos_remotos_publicador.py</code>.</p>`;
+  h += `<details ${r.nodes && r.nodes.length ? "" : "open"} style="margin-bottom:10px"><summary>Registrar un nodo autorizado</summary>
+    <div class="row" style="margin-top:6px"><label>Identificador <input id="rnId" size="12" placeholder="casa2" aria-label="Identificador del nodo"></label>
+      <label>Nombre <input id="rnName" size="22" placeholder="Casa de Ronaldo" aria-label="Nombre descriptivo"></label>
+      <label>Dirección <input id="rnUrl" size="26" placeholder="http://100.x.y.z:8790" aria-label="Dirección Tailscale del nodo"></label>
+      <label>Credencial <input id="rnTok" type="password" size="28" autocomplete="off" placeholder="cr1.…" aria-label="Credencial del nodo"></label>
+      <button class="primary" onclick="remReg()">Registrar</button></div>
+    <small class="muted">Solo IP de Tailscale. La credencial se envía al publicador cifrada para tu usuario de Windows y no se muestra ni se guarda aquí.</small></details>`;
+  const nodes = r.nodes || [];
+  h += nodes.map(n => { const q = n.queries || {};
+    return `<div class="card" data-nodo="${esc(n.id)}" style="margin-bottom:10px">
+    <div class="row"><h3 style="flex:1">${esc(n.name || n.id)} <small>${n.name ? esc(n.id) : ""}${n.hostname ? " · " + esc(n.hostname) : ""}</small></h3>${tag(REMST[n.state] || ["gray", n.state])}</div>
+    <div class="kv"><span>Comunicación privada</span><span>Tailscale <small>${esc(n.address)}</small> · <b data-rtt="${esc(n.rtt_ms)}">${n.rtt_ms != null ? esc(n.rtt_ms) + " ms" : "—"}</b> ida y vuelta${n.version ? " · v" + esc(n.version) : ""}
+        ${n.info_antigua ? tag(["warn", "dato de hace " + (n.info_age_s != null ? Math.round(n.info_age_s) + " s" : "?")]) : tag(["ok", "vigente"])}</span>
       <span>Interfaz física del nodo</span><span>${n.interfaces.filter(i => i.ips.length && i.kind !== "vpn").map(i => `${esc(i.name)} (${esc(i.kind)}) ${esc(i.ips.join(", "))}`).join("; ") || "<small>sin informar</small>"}</span>
-      <span>Salida pública a internet</span><span>${n.egress_verified ? tag(["ok","Verificada"]) : tag(["warn","NO verificada"])} <small>${esc(n.egress_note || "sin servidor propio que informe la IP")}</small></span>
+      <span>Salida pública a internet</span><span>${n.egress_verified ? tag(["ok","Verificada"]) : tag(["warn","NO verificada"])} <small>${esc(n.egress_note || "")}</small></span>
+      <span>Consultas a servicios propios</span><span data-consultas="${q.active ? "activas" : "pausadas"}">${q.active ? tag(["ok","Activas"]) + ` <small>cada ${esc(q.interval_s)} s · ${esc(q.runs)} hechas${q.last_run_at ? " · última " + ago((Date.now()/1000) - q.last_run_at) : ""}</small>`
+          : tag([q.paused_by_restriction ? "warn" : "gray", q.paused_by_restriction ? "Pausadas por restricción" : "Pausadas"]) + (q.paused_reason ? ` <small>${esc(q.paused_reason)}</small>` : "")}</span>
       <span>Destinos autorizados</span><span><small>${esc(n.targets.join(", ") || "—")}</small>${Object.keys(n.cooling_down).length ? " " + tag(["warn","en espera tras un rechazo: " + Object.keys(n.cooling_down).join(", ")]) : ""}</span></div>
     ${n.detail ? `<small>${esc(n.detail)}</small>` : ""}
+    <div class="row" style="margin-top:6px">
+      <button onclick="remQ('${esc(n.id)}','${q.active ? "pause" : "start"}')">${q.active ? "Pausar consultas" : "Activar consultas"}</button>
+      <input id="nm_${esc(n.id)}" size="20" placeholder="Nombre descriptivo" value="${esc(n.name || "")}" aria-label="Nombre de ${esc(n.id)}"><button onclick="remName('${esc(n.id)}')">Guardar nombre</button>
+      <button onclick="remDel('${esc(n.id)}')" style="margin-left:auto">Retirar nodo</button></div>
     ${n.recent.length ? `<table><thead><tr><th>Consulta</th><th>Resultado</th><th>En el nodo</th><th>Salió por</th></tr></thead><tbody>${n.recent.map(x => `<tr><td>${esc(x.target)} <small>${esc(x.kind)}</small></td>
       <td>${tag([x.outcome === "ok" ? "ok" : "warn", x.outcome])}${x.http_status ? " HTTP " + esc(x.http_status) : ""}</td><td>${x.total_ms != null ? esc(x.total_ms) + " ms" : "—"}</td>
-      <td><small>${esc(x.local_ip || "—")}${x.interface ? " · " + esc(x.interface) : ""}</small></td></tr>`).join("")}</tbody></table>` : ""}</div>`).join("") || `<p class="muted">Ningún nodo registrado.</p>`);
+      <td><small>${esc(x.local_ip || "—")}${x.interface ? " · " + esc(x.interface) : ""}</small></td></tr>`).join("")}</tbody></table>` : ""}</div>`; }).join("") || `<p class="muted">Ningún nodo registrado.</p>`;
+  const pend = r.pending_orders || [];
+  if (pend.length) h += `<p class="muted">En cola: ${pend.map(o => esc((ORDTXT[o.op] || o.op) + " " + o.node_id) + " (" + Math.round(o.age_s) + " s)").join(", ")}</p>`;
+  if ((r.orders || []).length) h += `<details><summary>Resultado de las últimas órdenes</summary><table><tbody>${r.orders.map(o => `<tr><td><small>${new Date(o.ts * 1000).toLocaleTimeString()}</small></td>
+    <td>${esc(ORDTXT[o.op] || o.op)} ${esc(o.node_id)}</td><td>${tag([o.ok ? "ok" : "bad", o.ok ? "hecha" : "no hecha"])}</td><td><small>${esc(o.message)}</small></td></tr>`).join("")}</tbody></table></details>`;
+  h += `<details ${(r.events || []).length ? "open" : ""} style="margin-top:6px"><summary>Desconexiones, recuperaciones y restricciones</summary><table><tbody>${(r.events || []).map(e => `<tr data-evento="${esc(e.kind)}"><td><small>${new Date(e.ts * 1000).toLocaleString()}</small></td>
+    <td>${esc(e.node_id)}</td><td>${tag(EVK[e.kind] || ["gray", e.kind])}</td><td><small>${esc(e.text)}</small></td></tr>`).join("") || `<tr><td class="muted">Sin eventos</td></tr>`}</tbody></table></details>`;
+  el.innerHTML = h;
 }
+async function remReg() {
+  const g = id => document.getElementById(id);
+  const body = { id: g("rnId").value.trim(), name: g("rnName").value.trim(), url: g("rnUrl").value.trim(), token: g("rnTok").value.trim(), actor: "pantalla Conexiones" };
+  try { await api("POST", "/remote-nodes", body); g("rnTok").value = ""; toast("Orden enviada al publicador; el resultado aparece abajo"); } finally { refresh(); }
+}
+async function remQ(id, action) { await api("POST", `/remote-nodes/${id}/queries`, { action, actor: "pantalla Conexiones" }); toast(action === "start" ? "Activando consultas…" : "Pausando consultas…"); refresh(); }
+async function remName(id) { await api("POST", `/remote-nodes/${id}/name`, { name: document.getElementById("nm_" + id).value, actor: "pantalla Conexiones" }); toast("Guardando nombre…"); refresh(); }
+async function remDel(id) { if (!confirm(`¿Retirar el nodo ${id}? Se borra su credencial local; revóquela también en el nodo.`)) return;
+  await api("DELETE", `/remote-nodes/${id}`, { actor: "pantalla Conexiones" }); toast("Retirando…"); refresh(); }
 async function detect() { const b = document.getElementById("btnDetect"); b.disabled = true; try { const r = await api("POST", "/discovery/refresh", {}); toast(`Detección hecha: ${r.found} interfaces en ${r.last.duration_ms} ms`); } finally { b.disabled = false; refresh(); } }
 async function setUse(id, use) { const r = await api("POST", `/connections/${encodeURIComponent(id)}/policy`, { use, actor: "pantalla Conexiones" });
   toast(`Uso cambiado a «${USE[use]}»` + (r.leases_moved ? ` · ${r.leases_moved} ruta(s) movidas` : "") + (r.leases_without_alternative ? ` · ${r.leases_without_alternative} sin alternativa` : "")); refresh(); }

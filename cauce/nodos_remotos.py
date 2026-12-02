@@ -1,0 +1,240 @@
+"""E20 · Gestión de nodos remotos desde «Conexiones» (lado del motor).
+
+Reparto, a propósito:
+- Este motor NO habla con los nodos, no importa el código del coordinador y no guarda credenciales de nodos. Solo
+  (1) deja ÓRDENES en ``nodos_ordenes/`` y (2) MUESTRA el estado que publica el coordinador en ``nodos_remotos.json``.
+- El proceso PUBLICADOR (scripts/e14/nodos_remotos_publicador.py) usa el coordinador existente: ejecuta las órdenes
+  (registrar, retirar, nombrar, activar/pausar consultas), comprueba los nodos, lanza las consultas autorizadas y
+  publica el estado con su latido.
+
+Credenciales: la de un nodo nuevo viaja SOLO en un archivo de la orden protegido con DPAPI (``.tok``, solo lo lee el
+mismo usuario de Windows), nunca en la auditoría ni en el estado; el publicador la lee, la guarda con el coordinador
+(también DPAPI) y borra el archivo de la orden. Una orden sin atender caduca a los 10 min y su archivo se borra.
+
+Restricciones que se conservan: solo IP de Tailscale (100.64.0.0/10) o 127.0.0.1; los nodos solo ejecutan los destinos
+de SU lista blanca; no hay proxy ni elección de destino; ante un rechazo del servicio las consultas del nodo se PAUSAN
+y NO se pasa a otro nodo.
+"""
+from __future__ import annotations
+
+import ipaddress
+import json
+import os
+import re
+import secrets
+import sys
+import time
+from typing import Any, Optional
+from urllib.parse import urlsplit
+
+STATUS_FILE = "nodos_remotos.json"
+ORDERS_DIR = "nodos_ordenes"
+PID_FILE = "nodos_remotos_publicador.pid"
+STALE_S = 90.0                  # estado de un nodo más viejo que esto = información antigua
+PUBLISHER_STALE_S = 20.0        # el publicador late cada ~2 s
+ORDER_TTL_S = 600.0
+OPS = ("register", "remove", "rename", "queries")
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,31}$")
+TOKEN_RE = re.compile(r"^cr1\.[0-9a-f]{8}\.[A-Za-z0-9_-]{20,128}$")
+TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
+
+
+class OrderError(Exception):
+    def __init__(self, code: str, message: str, status: int = 400):
+        super().__init__(message)
+        self.code, self.message, self.status = code, message, status
+
+
+def clean_name(name: Any) -> str:
+    n = " ".join(str(name or "").split())[:60]
+    if any(ord(c) < 32 for c in n):
+        raise OrderError("invalid_name", "El nombre solo puede llevar texto")
+    return n
+
+
+def check_url(url: Any) -> str:
+    u = urlsplit(str(url or ""))
+    try:
+        port = u.port
+    except ValueError:
+        port = None
+    if u.scheme != "http" or u.path not in ("", "/") or u.query or u.fragment or u.username or u.password or not u.hostname or not port:
+        raise OrderError("invalid_url", "La dirección debe ser http://<IP de Tailscale>:<puerto>, sin ruta")
+    try:
+        ip = ipaddress.ip_address(u.hostname)
+    except ValueError:
+        raise OrderError("address_not_allowed", "Solo se admite una IP de Tailscale (100.64.0.0/10), no un nombre") from None
+    if not (ip in TAILSCALE or str(ip) == "127.0.0.1"):
+        raise OrderError("address_not_allowed", f"{ip} no es una IP de Tailscale: la credencial no se envía ahí", 403)
+    return f"http://{ip}:{port}"
+
+
+def _dir(data_dir: str) -> str:
+    d = os.path.join(data_dir, ORDERS_DIR)
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def submit_order(data_dir: str, op: str, node_id: str, actor: str, *, url: Optional[str] = None, name: Optional[str] = None,
+                 token: Optional[str] = None, queries: Optional[str] = None, interval_s: Optional[float] = None) -> dict:
+    """Valida y deja una orden para el publicador. Devuelve {order_id, op, node_id, publisher}. Nunca devuelve el token."""
+    if op not in OPS:
+        raise OrderError("invalid_op", "Orden desconocida")
+    if not ID_RE.match(node_id or ""):
+        raise OrderError("invalid_id", "Identificador: 2-32 caracteres, minúsculas, dígitos, '-' o '_'")
+    body: dict[str, Any] = {"op": op, "node_id": node_id, "actor": str(actor)[:40], "created_at": round(time.time(), 3)}
+    oid = f"or_{int(time.time() * 1000):013d}{secrets.token_hex(3)}"      # el nombre ordena las órdenes por antigüedad
+    tokfile = None
+    if op == "register":
+        body["url"] = check_url(url)
+        body["name"] = clean_name(name)
+        if not TOKEN_RE.match(token or ""):
+            raise OrderError("invalid_token", "La credencial debe tener el formato cr1.<id>.<secreto>")
+        tokfile = os.path.join(_dir(data_dir), oid + ".tok")
+        from .secrets_store import write_secret
+        write_secret(tokfile, token, atomic=True)
+        body["token_file"] = os.path.basename(tokfile)
+    elif op == "rename":
+        body["name"] = clean_name(name)
+    elif op == "queries":
+        if queries not in ("start", "pause"):
+            raise OrderError("invalid_request", "queries debe ser start o pause")
+        body["queries"] = queries
+        if interval_s is not None:
+            iv = float(interval_s)
+            if not (60 <= iv <= 3600):
+                raise OrderError("invalid_request", "El intervalo de las consultas va de 60 a 3600 s")
+            body["interval_s"] = iv
+    path = os.path.join(_dir(data_dir), oid + ".json")
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(body, fh, ensure_ascii=False)
+    os.replace(tmp, path)
+    return {"order_id": oid, "op": op, "node_id": node_id, "publisher": publisher_view(data_dir, time.time())["state"]}
+
+
+# ------------------------------------------------------------------------------------------------- supervisión
+def pid_alive(pid: int) -> bool:
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    if sys.platform != "win32":
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+    import ctypes
+    h = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))
+    if not h:
+        return False
+    code = ctypes.c_ulong()
+    ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
+    ctypes.windll.kernel32.CloseHandle(h)
+    return code.value == 259
+
+
+def _status(data_dir: str) -> Optional[dict]:
+    try:
+        with open(os.path.join(data_dir, STATUS_FILE), encoding="utf-8") as fh:
+            d = json.load(fh)
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def publisher_view(data_dir: str, now: float, doc: Optional[dict] = None) -> dict:
+    """Estado del PROCESO que publica: activo | sin_latidos (vivo pero no late) | detenido | no_iniciado."""
+    doc = doc if doc is not None else _status(data_dir)
+    p = (doc or {}).get("publisher") or {}
+    pid = p.get("pid") if isinstance(p.get("pid"), int) else None
+    tick = p.get("tick_at") if isinstance(p.get("tick_at"), (int, float)) else None
+    age = round(now - tick, 1) if tick is not None else None
+    alive = pid_alive(pid) if pid else False
+    if doc is None or pid is None:
+        state = "no_iniciado"
+    elif not alive:
+        state = "detenido"
+    elif age is None or age > PUBLISHER_STALE_S:
+        state = "sin_latidos"
+    else:
+        state = "activo"
+    return {"state": state, "pid": pid, "alive": alive, "age_s": age, "started_at": p.get("started_at"),
+            "errors": int(p.get("errors") or 0), "last_error": str(p.get("last_error") or "")[:120] or None,
+            "version": str(p.get("version") or "")[:20] or None}
+
+
+def pending_orders(data_dir: str, now: float) -> list[dict]:
+    out = []
+    d = os.path.join(data_dir, ORDERS_DIR)
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return out
+    for n in names:
+        if not n.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(d, n), encoding="utf-8") as fh:
+                o = json.load(fh)
+            out.append({"order_id": n[:-5], "op": o.get("op"), "node_id": o.get("node_id"),
+                        "age_s": round(now - float(o.get("created_at") or now), 1)})
+        except (OSError, ValueError, TypeError):
+            continue
+    return out[:20]
+
+
+def view(data_dir: str, now: float) -> dict[str, Any]:
+    """Todo lo que muestra la sección de nodos remotos. Lista blanca de campos; nada de credenciales."""
+    doc = _status(data_dir)
+    pub = publisher_view(data_dir, now, doc)
+    pend = pending_orders(data_dir, now)
+    if doc is None:
+        return {"configured": False, "nodes": [], "publisher": pub, "pending_orders": pend, "orders": [], "events": [],
+                "note": "Sin publicador: el coordinador de nodos remotos no ha publicado estado todavía."}
+    updated = doc.get("updated_at")
+    age = round(now - updated, 1) if isinstance(updated, (int, float)) else None
+    stale_all = pub["state"] != "activo" or age is None or age > STALE_S
+    nodes = []
+    for n in (doc.get("nodes") or [])[:20]:
+        if not isinstance(n, dict):
+            continue
+        state = str(n.get("state") or "desconocido")[:20]
+        checked = n.get("checked_at") if isinstance(n.get("checked_at"), (int, float)) else None
+        node_age = round(now - checked, 1) if checked is not None else None
+        antigua = stale_all or node_age is None or node_age > STALE_S
+        q = n.get("queries") if isinstance(n.get("queries"), dict) else {}
+        nodes.append({
+            "id": str(n.get("id") or "")[:40], "name": str(n.get("name") or "")[:60] or None,
+            "hostname": str(n.get("hostname") or "")[:60] or None, "address": str(n.get("address") or "")[:60],
+            "state": "sin_actualizar" if antigua else state, "last_state": state, "info_antigua": antigua, "info_age_s": node_age,
+            "rtt_ms": n.get("rtt_ms") if isinstance(n.get("rtt_ms"), (int, float)) else None,
+            "version": str(n.get("version") or "")[:20] or None, "detail": str(n.get("detail") or "")[:160],
+            "checked_at": checked, "since": n.get("since") if isinstance(n.get("since"), (int, float)) else None,
+            "targets": [str(t)[:40] for t in (n.get("targets") or [])][:20],
+            "cooling_down": {str(k)[:40]: v for k, v in (n.get("cooling_down") or {}).items() if isinstance(v, (int, float))}
+            if isinstance(n.get("cooling_down"), dict) else {},
+            "interfaces": [{"name": str(i.get("name"))[:60], "kind": str(i.get("kind"))[:12],
+                            "ips": [str(x)[:45] for x in (i.get("ips") or [])][:4], "gateway": i.get("gateway")}
+                           for i in (n.get("interfaces") or []) if isinstance(i, dict)][:12],
+            "egress_verified": bool(n.get("egress_verified")), "egress_note": str(n.get("egress_note") or "")[:200],
+            "queries": {"active": bool(q.get("active")), "interval_s": q.get("interval_s"),
+                        "paused_reason": str(q.get("paused_reason") or "")[:200] or None,
+                        "paused_by_restriction": bool(q.get("paused_by_restriction")),
+                        "last_run_at": q.get("last_run_at"), "runs": int(q.get("runs") or 0)},
+            "recent": [{k: r.get(k) for k in ("target", "kind", "outcome", "http_status", "total_ms", "local_ip",
+                                               "interface", "seq", "ts") if k in r}
+                       for r in (n.get("recent") or []) if isinstance(r, dict)][:8],
+        })
+    orders = [{k: o.get(k) for k in ("order_id", "op", "node_id", "ok", "code", "message", "ts")}
+              for o in (doc.get("orders") or []) if isinstance(o, dict)][:10]
+    events = [{k: e.get(k) for k in ("ts", "node_id", "kind", "text")} for e in (doc.get("events") or []) if isinstance(e, dict)][:20]
+    if pub["state"] == "activo" and not stale_all:
+        note = "Estado vigente, publicado por el coordinador; este motor no se conecta a los nodos."
+    elif pub["state"] == "activo":
+        note = "El publicador está vivo pero su último estado es antiguo."
+    else:
+        note = {"detenido": "El publicador está DETENIDO: lo que se ve es información antigua.",
+                "sin_latidos": "El publicador no da señales: lo que se ve es información antigua.",
+                "no_iniciado": "El publicador no está iniciado."}[pub["state"]]
+    return {"configured": True, "updated_at": updated, "age_s": age, "stale": stale_all, "nodes": nodes, "publisher": pub,
+            "pending_orders": pend, "orders": orders, "events": events, "note": note}

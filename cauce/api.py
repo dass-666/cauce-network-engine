@@ -324,6 +324,42 @@ class CauceAPI:
             self._only_params(q, ())
             return remote_nodes_view(e.cfg["data_dir"], time.time())
 
+        # --- E20 · gestión de nodos remotos: órdenes para el publicador (el motor no habla con los nodos) --------
+        def _order(op, node_id, body, **kw):
+            from . import nodos_remotos as NR
+            actor = str(body.get("actor") or "operador")
+            try:
+                res = NR.submit_order(e.cfg["data_dir"], op, node_id, actor, **kw)
+            except NR.OrderError as err:
+                raise ApiError(err.status, err.code, err.message)
+            # la auditoría NUNCA lleva la credencial
+            e.audit.record("remote.order", f"{actor[:40]}: {op} del nodo {node_id}", node_id=node_id, op=op,
+                           order_id=res["order_id"], actor=actor[:40])
+            return res, 202
+
+        @r("POST", P + "/remote-nodes")
+        def remote_register(req, m, q, body):
+            extra = sorted(set(body) - {"id", "url", "name", "token", "actor"})
+            if extra:
+                raise ApiError(400, "unsupported_field", f"Campo no admitido: {', '.join(extra)}")
+            return _order("register", str(body.get("id") or ""), body, url=body.get("url"), name=body.get("name"),
+                          token=body.get("token"))
+
+        @r("DELETE", P + r"/remote-nodes/(?P<nid>[a-z0-9_-]{2,32})")
+        def remote_remove(req, m, q, body):
+            return _order("remove", m["nid"], body if isinstance(body, dict) else {})
+
+        @r("POST", P + r"/remote-nodes/(?P<nid>[a-z0-9_-]{2,32})/name")
+        def remote_name(req, m, q, body):
+            return _order("rename", m["nid"], body, name=body.get("name"))
+
+        @r("POST", P + r"/remote-nodes/(?P<nid>[a-z0-9_-]{2,32})/queries")
+        def remote_queries(req, m, q, body):
+            extra = sorted(set(body) - {"action", "interval_s", "actor"})
+            if extra:
+                raise ApiError(400, "unsupported_field", f"Campo no admitido: {', '.join(extra)}")
+            return _order("queries", m["nid"], body, queries=body.get("action"), interval_s=body.get("interval_s"))
+
         @r("GET", P + "/capabilities")
         def caps(req, m, q, body):
             from .capacidades import capabilities
