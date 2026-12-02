@@ -298,3 +298,11 @@ class ApiNodosTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OrdenDeLasOrdenesTest(unittest.TestCase):
+    def test_se_atienden_en_el_orden_en_que_se_dieron(self):
+        d = tempfile.mkdtemp()
+        ids = [NR.submit_order(d, "queries", f"nodo{i:02d}", "t", queries="pause")["order_id"] for i in range(200)]
+        self.assertEqual(ids, sorted(ids))
+        self.assertEqual(len(set(ids)), 200)

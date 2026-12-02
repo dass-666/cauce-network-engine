@@ -23,6 +23,7 @@ import os
 import re
 import secrets
 import sys
+import threading
 import time
 from typing import Any, Optional
 from urllib.parse import urlsplit
@@ -69,6 +70,18 @@ def check_url(url: Any) -> str:
     return f"http://{ip}:{port}"
 
 
+_seq_lock = threading.Lock()
+_last_seq = 0
+
+
+def _next_seq() -> int:
+    """Número creciente (nunca repetido en este proceso): dos órdenes seguidas se atienden en el orden en que se dieron."""
+    global _last_seq
+    with _seq_lock:
+        _last_seq = max(time.time_ns(), _last_seq + 1)
+        return _last_seq
+
+
 def _dir(data_dir: str) -> str:
     d = os.path.join(data_dir, ORDERS_DIR)
     os.makedirs(d, exist_ok=True)
@@ -83,7 +96,7 @@ def submit_order(data_dir: str, op: str, node_id: str, actor: str, *, url: Optio
     if not ID_RE.match(node_id or ""):
         raise OrderError("invalid_id", "Identificador: 2-32 caracteres, minúsculas, dígitos, '-' o '_'")
     body: dict[str, Any] = {"op": op, "node_id": node_id, "actor": str(actor)[:40], "created_at": round(time.time(), 3)}
-    oid = f"or_{int(time.time() * 1000):013d}{secrets.token_hex(3)}"      # el nombre ordena las órdenes por antigüedad
+    oid = f"or_{_next_seq():020d}{secrets.token_hex(2)}"      # el nombre ordena las órdenes por antigüedad (estrictamente)
     tokfile = None
     if op == "register":
         body["url"] = check_url(url)
