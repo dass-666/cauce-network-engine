@@ -116,10 +116,8 @@ if ($Confirmo -cne 'ACTUALIZAR') {
 $perfil = if ($propio) { $perfilProp } else { $null }
 Entorno $lab $resp $perfil ($esDelUsuario -and -not $propio)
 PrepararClon $clon2
-Write-Host '1/3 Deteniendo la instalación indicada…'; [void](E14 $clon2 @('detener'))
-Write-Host '2/3 Respaldando sus datos (uno)…'
-$rc = E14 $clon2 @('respaldar'); if ($rc -ne 0) { Falla 'el respaldo falló: no se actualiza nada' $rc }
-Write-Host '3/3 Actualizando…'
+Write-Host '1/2 Deteniendo la instalación indicada…'; [void](E14 $clon2 @('detener'))
+Write-Host '2/2 Actualizando (el propio instalador hace UN respaldo previo de los datos y restaura la anterior si falla)…'
 $rc = E14 $clon2 @('instalar', '--esperado', $commit, '--sin-acceso')
 if ($rc -ne 0) { Falla "la actualización terminó con código $rc (se restaura la anterior; hay un respaldo en $resp)" $rc }
 Write-Host "`nActualizada. Inicie con: python `"$clon2\scripts\e14\e14.py`" iniciar --real  y compruebe con compatibilidad_e14.py."

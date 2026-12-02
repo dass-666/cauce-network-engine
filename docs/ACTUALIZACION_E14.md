@@ -40,7 +40,7 @@ INSTALAR_CANDIDATA.cmd C:\ruta\carpeta_vacia [/SIMULAR]   # destino obligatorio;
 
 1. Verifique el paquete: `python crear_paquete_e14.py --verificar <zip>` (huella, bundle, commits y que los componentes se pueden descargar).
 2. Ejecute `ACTUALIZAR_CANDIDATA.cmd <laboratorio> <clon>` (con `/SIMULAR` solo muestra qué haría). Muestra lo instalado y lo que quedará y exige escribir `ACTUALIZAR`.
-   Detiene **solo esa** instalación, hace **un** respaldo (incluidos los del coordinador), pasa el clon al commit nuevo y llama a `e14.py instalar`,
+   Detiene **solo esa** instalación, hace **un** respaldo (incluidos los del coordinador; lo hace el propio instalador), pasa el clon al commit nuevo y llama a `e14.py instalar`,
    que aparta la anterior y **la restaura sola si la nueva falla**.
 3. `iniciar --real` y `compatibilidad_e14.py`. Las consultas automáticas de los nodos arrancan **pausadas**: se activan a mano.
 4. Tras actualizar el motor, las sesiones restauradas piden revisión humana (diseño): revíselas desde «Conexiones» o Monitor.
