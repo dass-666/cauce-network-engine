@@ -129,3 +129,25 @@ proveedores reales a la vez.
   locales (127.0.0.1) van directos y, sin continuidad activa, todo sale por la ruta de Windows como antes.
 - Monitor nunca cambia de conexión: sigue lo que decide el motor ante una pérdida real. Una restricción del servicio
   (429/503/401/403/451) por esta ruta suspende la fuente («Reanudar» a mano). Jornada muestra «Conexión que usa el motor».
+
+## 11. E21 · Nodos remotos con Monitor (Jornada)
+
+- **Historial persistente** (`nodos_remotos_historial.jsonl`, 3000 consultas): lo escribe el publicador. Cada consulta entra una
+  sola vez (marca `(ts, seq)` por nodo guardada en la configuración): una lectura repetida, un reinicio del publicador o un
+  nodo que repite resultados no duplican. Los eventos de desconexión/recuperación tampoco se repiten tras un reinicio
+  (el último estado de cada nodo se guarda).
+- **Consultas pausadas por defecto**: al registrar un nodo y cada vez que arranca el publicador. Un destino que el nodo declara
+  «en enfriamiento» tras un rechazo no se consulta; un rechazo (`blocked_by_target`) o el límite del nodo pausa ESE nodo,
+  sin pasar a otro ni reintentar.
+- `GET /status/remote-nodes` (permiso `read`, sin IP ni interfaces): nodos, estado, consultas, historial y eventos. Monitor lo
+  lee (`GET /api/red/nodos`) y **Jornada** muestra «Nodos remotos: quién ejecuta cada consulta» con el nodo que ejecutó cada una y
+  los eventos separados en *Desconexión*, *Recuperación* y *Restricción del servicio*.
+
+### Qué falta para demostrar la continuidad REAL entre nodos o enlaces (bloqueos, no resueltos)
+1. **Un segundo nodo** (otro equipo con el agente) o un segundo enlace de internet en el mismo nodo: con uno solo no hay a dónde
+   conmutar. Además, por diseño, ante un rechazo del servicio NO se cambia de nodo: la conmutación solo se plantea ante una
+   pérdida real del nodo y para consultas de solo lectura.
+2. **Un servidor propio con IP pública** al que el nodo pueda consultar y que informe la IP que ve: sin él la salida pública del
+   nodo sigue «NO verificada». Los destinos del nodo de prueba son locales de su equipo (127.0.0.1).
+3. Una **recuperación y una restricción reales** del servicio: no se han provocado en el nodo real (están en pruebas
+   automáticas); provocarlas exige detener/limitar un servicio de Ronaldo.

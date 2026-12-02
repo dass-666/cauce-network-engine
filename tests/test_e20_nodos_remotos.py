@@ -306,3 +306,85 @@ class OrdenDeLasOrdenesTest(unittest.TestCase):
         ids = [NR.submit_order(d, "queries", f"nodo{i:02d}", "t", queries="pause")["order_id"] for i in range(200)]
         self.assertEqual(ids, sorted(ids))
         self.assertEqual(len(set(ids)), 200)
+
+
+class HistorialTest(unittest.TestCase):
+    """E21: historial persistente sin duplicados, pausa por defecto al iniciar y enfriamiento del destino."""
+
+    def _consultas(self, pub, d, co, clk):
+        _orden(d, "register", "casa2", url="http://100.100.2.3:8790", token=TOKEN, name="Casa")
+        _orden(d, "queries", "casa2", queries="start", interval_s=60)
+        pub.tick()
+
+    def test_el_historial_no_duplica_ni_con_lecturas_repetidas_ni_tras_reiniciar(self):
+        pub, co, clk, d = _pub()
+        co.results = [{"target": "servicio-salud", "kind": "http_get", "outcome": "ok", "http": {"status": 200},
+                       "latency_ms": {"total": 1.5}, "seq": s, "finished_at": clk.t + s, "request_id": f"auto-casa2-x-{s}",
+                       "link": {"local_ip": "127.0.0.1"}} for s in (1, 2, 3)]
+        co.fetch_results = lambda nid, since=0, limit=100: {"results": list(co.results)}
+        self._consultas(pub, d, co, clk)
+        pub.check_all()
+        pub.check_all()                                              # lectura repetida del mismo nodo
+        with open(os.path.join(d, NP.HISTORY_FILE), encoding="utf-8") as fh:
+            rows = [json.loads(x) for x in fh]
+        self.assertEqual([r["seq"] for r in rows], [1, 2, 3])
+        self.assertTrue(all(r["origin"] == "automatica" and r["node_name"] == "Casa" for r in rows))
+        pub2 = NP.Publicador(co, d, clock=clk, read_secret=pub._read_secret)
+        pub2.check_all()                                             # otro proceso del publicador, mismos resultados
+        co.results.append({**co.results[0], "seq": 4, "finished_at": clk.t + 4, "request_id": "manual-1"})
+        pub2.check_all()
+        with open(os.path.join(d, NP.HISTORY_FILE), encoding="utf-8") as fh:
+            rows = [json.loads(x) for x in fh]
+        self.assertEqual([r["seq"] for r in rows], [1, 2, 3, 4])
+        self.assertEqual(rows[-1]["origin"], "manual")
+        pub2.publish()
+        v = NR.view(d, clk())
+        self.assertEqual([h["seq"] for h in v["history"]][:2], [4, 3])
+        self.assertNotIn("interface", NR.status_view(d, clk())["history"][0])
+        self.assertNotIn("100.100.2.3", json.dumps(NR.status_view(d, clk())))     # la vista read no lleva direcciones
+
+    def test_tras_reiniciar_las_consultas_siguen_pausadas_y_no_se_repiten_eventos(self):
+        pub, co, clk, d = _pub()
+        self._consultas(pub, d, co, clk)
+        co.online["casa2"] = False
+        clk.t += 40
+        pub.tick()
+        n_ev = len(NR.view(d, clk())["events"])
+        pub2 = NP.Publicador(co, d, clock=clk, read_secret=pub._read_secret)
+        pub2.tick()
+        v = NR.view(d, clk())
+        self.assertFalse(v["nodes"][0]["queries"]["active"])
+        self.assertIn("por defecto", v["nodes"][0]["queries"]["paused_reason"])
+        kinds = [e["kind"] for e in v["events"]]
+        self.assertEqual(kinds.count("desconexion"), 1)              # el reinicio no repite la desconexión
+        self.assertEqual(len(v["events"]), n_ev + 1)                 # solo el aviso de «pausadas al iniciar»
+
+    def test_un_destino_en_enfriamiento_no_se_consulta(self):
+        pub, co, clk, d = _pub()
+        orig = co.check
+        co.check = lambda nid: {**orig(nid), "cooling_down": {"servicio-salud": 800.0}}
+        self._consultas(pub, d, co, clk)
+        self.assertEqual(co.runs, [])
+
+
+class VistaReadTest(unittest.TestCase):
+    def test_estado_para_monitor_distingue_desconexion_recuperacion_y_restriccion(self):
+        pub, co, clk, d = _pub()
+        _orden(d, "register", "casa2", url="http://100.100.2.3:8790", token=TOKEN, name="Casa")
+        _orden(d, "queries", "casa2", queries="start", interval_s=60)
+        pub.tick()
+        co.online["casa2"] = False
+        clk.t += 40
+        pub.tick()
+        co.online["casa2"] = True
+        clk.t += 40
+        pub.tick()
+        co.outcome["casa2"] = "blocked_by_target"
+        _orden(d, "queries", "casa2", queries="start", interval_s=60)
+        clk.t += 70
+        pub.tick()
+        v = NR.status_view(d, clk())
+        self.assertEqual([e["kind"] for e in v["events"]][:3], ["restriccion", "consultas", "recuperado"])
+        self.assertIn("desconexion", [e["kind"] for e in v["events"]])
+        self.assertTrue(v["nodes"][0]["queries"]["paused_by_restriction"])
+        self.assertEqual((v["publisher"], v["stale"]), ("activo", False))

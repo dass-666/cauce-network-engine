@@ -218,6 +218,10 @@ class CauceReadClient:
     def continuity(self) -> dict:
         return self._c._call("GET", "/status/continuity")
 
+    def remote_nodes(self) -> dict:
+        """E21: nodos remotos (qué nodo ejecuta cada consulta autorizada, estado e historial). Sin IP ni credenciales."""
+        return self._c._call("GET", "/status/remote-nodes")
+
     def sessions(self) -> dict:
         """Estado de las sesiones de navegador registradas (``cauce.sessions/1``)."""
         return self._c._call("GET", "/status/sessions")

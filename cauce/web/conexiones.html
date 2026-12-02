@@ -340,6 +340,9 @@ function renderRemote(r) {
   if (pend.length) h += `<p class="muted">En cola: ${pend.map(o => esc((ORDTXT[o.op] || o.op) + " " + o.node_id) + " (" + Math.round(o.age_s) + " s)").join(", ")}</p>`;
   if ((r.orders || []).length) h += `<details><summary>Resultado de las últimas órdenes</summary><table><tbody>${r.orders.map(o => `<tr><td><small>${new Date(o.ts * 1000).toLocaleTimeString()}</small></td>
     <td>${esc(ORDTXT[o.op] || o.op)} ${esc(o.node_id)}</td><td>${tag([o.ok ? "ok" : "bad", o.ok ? "hecha" : "no hecha"])}</td><td><small>${esc(o.message)}</small></td></tr>`).join("")}</tbody></table></details>`;
+  h += `<details style="margin-top:6px" id="remHist"><summary>Historial de consultas (qué nodo las ejecutó)</summary><table><thead><tr><th>Cuándo</th><th>Nodo</th><th>Destino</th><th>Resultado</th><th>En el nodo</th><th>Origen</th></tr></thead><tbody>${(r.history || []).map(x => `<tr data-hist="${esc(x.node_id)}"><td><small>${new Date(x.ts * 1000).toLocaleString()}</small></td>
+    <td>${esc(x.node_name || x.node_id)}</td><td>${esc(x.target)} <small>${esc(x.kind)}</small></td><td>${tag([x.outcome === "ok" ? "ok" : "warn", x.outcome])}${x.http_status ? " HTTP " + esc(x.http_status) : ""}</td>
+    <td>${x.total_ms != null ? esc(x.total_ms) + " ms" : "—"}</td><td><small>${esc(x.origin)}</small></td></tr>`).join("") || `<tr><td class="muted">Sin consultas todavía</td></tr>`}</tbody></table></details>`;
   h += `<details ${(r.events || []).length ? "open" : ""} style="margin-top:6px"><summary>Desconexiones, recuperaciones y restricciones</summary><table><tbody>${(r.events || []).map(e => `<tr data-evento="${esc(e.kind)}"><td><small>${new Date(e.ts * 1000).toLocaleString()}</small></td>
     <td>${esc(e.node_id)}</td><td>${tag(EVK[e.kind] || ["gray", e.kind])}</td><td><small>${esc(e.text)}</small></td></tr>`).join("") || `<tr><td class="muted">Sin eventos</td></tr>`}</tbody></table></details>`;
   el.innerHTML = h;

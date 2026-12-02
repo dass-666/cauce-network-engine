@@ -39,7 +39,9 @@ RESTRICTION_CODES = {"target_cooling_down", "rate_limited", "too_many_requests",
 STATUS_FILE = "nodos_remotos.json"
 ORDERS_DIR = "nodos_ordenes"
 PID_FILE = "nodos_remotos_publicador.pid"
+HISTORY_FILE = "nodos_remotos_historial.jsonl"
 ORDER_TTL_S = 600.0
+HISTORY_KEEP, HISTORY_TRIM_AT, HISTORY_SHOWN = 3000, 4000, 30
 
 
 def pid_alive(pid: int) -> bool:
@@ -77,10 +79,75 @@ class Publicador:
         self.recent: dict[str, list] = {}
         self.orders: list[dict] = self.cfg.setdefault("orders", [])
         self.events: list[dict] = self.cfg.setdefault("events", [])
+        self.history_path = os.path.join(datos, HISTORY_FILE)
+        self.history: list[dict] = self._load_history_tail()
+        self._pause_all_on_start()
         self._next_check = 0.0
         self.tick_at = clock()
 
     # ------------------------------------------------------------------------------------------ persistencia
+    def _pause_all_on_start(self) -> None:
+        """Las consultas arrancan SIEMPRE pausadas: tras un reinicio del publicador (o del equipo) una persona decide
+        volver a activarlas. Se anota una sola vez por nodo."""
+        for nid, c in (self.cfg.get("nodes") or {}).items():
+            if c.get("queries"):
+                c.update(queries=False, paused_reason="pausadas al iniciar el publicador (por defecto)", paused_by_restriction=False)
+                self._event(nid, "consultas", "Consultas pausadas al iniciar el publicador (por defecto)")
+        if self.cfg.get("nodes"):
+            self._save()
+
+    def _load_history_tail(self) -> list[dict]:
+        out: list[dict] = []
+        try:
+            with open(self.history_path, encoding="utf-8") as fh:
+                lines = fh.readlines()[-HISTORY_SHOWN:]
+            for ln in lines:
+                try:
+                    out.append(json.loads(ln))
+                except ValueError:
+                    continue
+        except OSError:
+            pass
+        return out[::-1]
+
+    def _append_history(self, rows: list[dict]) -> None:
+        if not rows:
+            return
+        with open(self.history_path, "a", encoding="utf-8") as fh:
+            for r in rows:
+                fh.write(json.dumps(r, ensure_ascii=False) + chr(10))
+        self.history = (rows[::-1] + self.history)[:HISTORY_SHOWN]
+        try:
+            with open(self.history_path, encoding="utf-8") as fh:
+                lines = fh.readlines()
+            if len(lines) > HISTORY_TRIM_AT:
+                tmp = self.history_path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    fh.writelines(lines[-HISTORY_KEEP:])
+                os.replace(tmp, self.history_path)
+        except OSError:
+            pass
+
+    def _ingest(self, nid: str, results: list[dict]) -> None:
+        """Pasa al historial SOLO lo que no estaba: la marca (ts, seq) del último resultado visto por nodo se guarda en la
+        configuración, así un reinicio del publicador, un nodo que repite lo que ya dio o una lectura doble no duplican."""
+        c = self._node_cfg(nid)
+        last = c.get("hist_last") or [0.0, 0]
+        new = []
+        for r in sorted(results, key=lambda x: (float(x.get("finished_at") or x.get("ts") or 0), int(x.get("seq") or 0))):
+            key = [float(r.get("finished_at") or r.get("ts") or 0), int(r.get("seq") or 0)]
+            if key <= last:
+                continue
+            lk, h = r.get("link") or {}, r.get("http") or {}
+            new.append({"ts": key[0], "seq": key[1], "node_id": nid, "node_name": c.get("name") or "", "target": r.get("target"),
+                        "kind": r.get("kind"), "outcome": r.get("outcome"), "http_status": h.get("status"),
+                        "total_ms": (r.get("latency_ms") or {}).get("total"), "interface": (lk.get("interface") or {}).get("name"),
+                        "origin": "automatica" if str(r.get("request_id") or "").startswith("auto-") else "manual"})
+            last = key
+        if new:
+            c["hist_last"] = last
+            self._append_history(new)
+
     def _load(self) -> dict:
         try:
             with open(self.cfg_path, encoding="utf-8") as fh:
@@ -208,13 +275,17 @@ class Publicador:
 
     # ------------------------------------------------------------------------------------------ comprobación y consultas
     def _absorb(self, nid: str, chk: dict) -> None:
-        old = (self.nodes.get(nid) or {}).get("state")
+        cn = self._node_cfg(nid)
+        # el estado anterior sobrevive a un reinicio del publicador: no se repite un evento que ya consta
+        old = (self.nodes.get(nid) or {}).get("state") or cn.get("last_state")
         new = chk["state"]
+        cn["last_state"] = new
         node = {"state": new, "rtt_ms": chk.get("rtt_ms"), "detail": chk.get("detail") or "", "checked_at": chk.get("ts"),
                 "version": chk.get("version"), "hostname": chk.get("hostname"), "targets": chk.get("targets") or [],
                 "cooling_down": chk.get("cooling_down") or {}, "interfaces": chk.get("interfaces") or [],
                 "egress_configured": chk.get("egress_check_configured"),
-                "since": (self.nodes.get(nid) or {}).get("since") if old == new else self.clock()}
+                "since": ((self.nodes.get(nid) or {}).get("since") or cn.get("since")) if old == new else self.clock()}
+        cn["since"] = node["since"]
         if old is not None and old != new:
             if new == "online":
                 self._event(nid, "recuperado", f"El nodo volvió ({old} → online, {chk.get('rtt_ms')} ms)")
@@ -260,6 +331,8 @@ class Publicador:
             slot = int(now // iv)
             c["next_run"] = (slot + 1) * iv
             for target in node.get("targets") or []:
+                if target in (node.get("cooling_down") or {}):
+                    continue                                      # el nodo ya dijo que ese destino está en enfriamiento: se respeta
                 try:
                     rec = self.co.run(nid, target, request_id=f"auto-{nid}-{target}-{slot}")
                     c["runs"] = int(c.get("runs") or 0) + 1
@@ -280,6 +353,7 @@ class Publicador:
         try:
             res = self.co.fetch_results(nid, 0, 100).get("results") or []
             self.recent[nid] = [self._resumen(r) for r in res[-8:]][::-1]
+            self._ingest(nid, res)
         except Exception as e:  # noqa: BLE001
             self._error(e)
 
@@ -312,6 +386,7 @@ class Publicador:
                             "paused_reason": c.get("paused_reason"), "paused_by_restriction": bool(c.get("paused_by_restriction")),
                             "last_run_at": c.get("last_run_at"), "runs": c.get("runs") or 0}})
         doc = {"updated_at": round(self.clock(), 3), "nodes": nodes, "orders": self.orders[:10], "events": self.events[:30],
+               "history": self.history[:HISTORY_SHOWN],
                "publisher": {"pid": self.pid, "started_at": round(self.started, 3), "tick_at": round(self.clock(), 3),
                              "version": VERSION, "errors": self.errors, "last_error": self.last_error}}
         self._write(self.status_path, doc)

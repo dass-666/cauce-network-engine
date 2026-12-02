@@ -31,6 +31,7 @@ from urllib.parse import urlsplit
 STATUS_FILE = "nodos_remotos.json"
 ORDERS_DIR = "nodos_ordenes"
 PID_FILE = "nodos_remotos_publicador.pid"
+HISTORY_FILE = "nodos_remotos_historial.jsonl"
 STALE_S = 90.0                  # estado de un nodo más viejo que esto = información antigua
 PUBLISHER_STALE_S = 20.0        # el publicador late cada ~2 s
 ORDER_TTL_S = 600.0
@@ -249,5 +250,34 @@ def view(data_dir: str, now: float) -> dict[str, Any]:
         note = {"detenido": "El publicador está DETENIDO: lo que se ve es información antigua.",
                 "sin_latidos": "El publicador no da señales: lo que se ve es información antigua.",
                 "no_iniciado": "El publicador no está iniciado."}[pub["state"]]
+    history = [_hist_row(h) for h in (doc.get("history") or []) if isinstance(h, dict)][:30]
     return {"configured": True, "updated_at": updated, "age_s": age, "stale": stale_all, "nodes": nodes, "publisher": pub,
-            "pending_orders": pend, "orders": orders, "events": events, "note": note}
+            "pending_orders": pend, "orders": orders, "events": events, "history": history, "note": note}
+
+
+def _hist_row(h: dict) -> dict:
+    return {"ts": h.get("ts") if isinstance(h.get("ts"), (int, float)) else None, "seq": h.get("seq"),
+            "node_id": str(h.get("node_id") or "")[:40], "node_name": str(h.get("node_name") or "")[:60] or None,
+            "target": str(h.get("target") or "")[:40], "kind": str(h.get("kind") or "")[:20],
+            "outcome": str(h.get("outcome") or "")[:30], "http_status": h.get("http_status"),
+            "total_ms": h.get("total_ms") if isinstance(h.get("total_ms"), (int, float)) else None,
+            "interface": str(h.get("interface") or "")[:60] or None,
+            "origin": "automatica" if h.get("origin") == "automatica" else "manual"}
+
+
+def status_view(data_dir: str, now: float) -> dict[str, Any]:
+    """Vista para consumidores con permiso ``read`` (Monitor, «Jornada»): qué nodo ejecuta cada consulta, su estado y el
+    historial. Sin direcciones IP ni nombres de interfaz, sin credenciales ni rutas."""
+    v = view(data_dir, now)
+    if not v["configured"]:
+        return {"schema": "cauce.remote-nodes/1", "configured": False, "publisher": v["publisher"]["state"], "stale": True,
+                "nodes": [], "history": [], "events": []}
+    nodes = [{"id": n["id"], "name": n["name"], "state": n["state"], "last_state": n["last_state"], "info_antigua": n["info_antigua"],
+              "rtt_ms": n["rtt_ms"], "since": n["since"], "targets": n["targets"],
+              "cooling_down": sorted(n["cooling_down"]),
+              "queries": {k: n["queries"][k] for k in ("active", "interval_s", "paused_reason", "paused_by_restriction", "last_run_at", "runs")},
+              "egress_verified": n["egress_verified"]} for n in v["nodes"]]
+    hist = [{k: h[k] for k in ("ts", "node_id", "node_name", "target", "kind", "outcome", "http_status", "total_ms", "origin")}
+            for h in v["history"]]
+    return {"schema": "cauce.remote-nodes/1", "configured": True, "publisher": v["publisher"]["state"], "stale": v["stale"],
+            "age_s": v["age_s"], "nodes": nodes, "history": hist, "events": v["events"]}
