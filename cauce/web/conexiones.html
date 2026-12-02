@@ -330,7 +330,7 @@ function renderRemote(r) {
       <span>Destinos autorizados</span><span><small>${esc(n.targets.join(", ") || "—")}</small>${Object.keys(n.cooling_down).length ? " " + tag(["warn","en espera tras un rechazo: " + Object.keys(n.cooling_down).join(", ")]) : ""}</span></div>
     ${n.detail ? `<small>${esc(n.detail)}</small>` : ""}
     <div class="row" style="margin-top:6px">
-      <button onclick="remQ('${esc(n.id)}','${q.active ? "pause" : "start"}')">${q.active ? "Pausar consultas" : "Activar consultas"}</button>
+      <button onclick="remQ('${esc(n.id)}','${q.active ? "pause" : "start"}')">${q.active ? "Pausar consultas del nodo" : "Activar consultas del nodo"}</button>
       <input id="nm_${esc(n.id)}" size="20" placeholder="Nombre descriptivo" value="${esc(n.name || "")}" aria-label="Nombre de ${esc(n.id)}"><button onclick="remName('${esc(n.id)}')">Guardar nombre</button>
       <button onclick="remDel('${esc(n.id)}')" style="margin-left:auto">Retirar nodo</button></div>
     ${n.recent.length ? `<table><thead><tr><th>Consulta</th><th>Resultado</th><th>En el nodo</th><th>Salió por</th></tr></thead><tbody>${n.recent.map(x => `<tr><td>${esc(x.target)} <small>${esc(x.kind)}</small></td>
