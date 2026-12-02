@@ -23,8 +23,7 @@ from pathlib import Path
 AQUI = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("USERPROFILE") or Path.home())
 LAB = Path(os.environ.get("CAUCE_E14_LAB") or HOME / "cauce-lab-e14")
-COORD = Path(os.environ.get("CAUCE_NODOS_COORDINADOR") or HOME / "cauce-nodo-remoto")
-COORD_COMMIT = "d233945"            # coordinador de nodos remotos fijado para esta candidata (rama claude/nodo-remoto-tailscale)
+COORD = Path(os.environ.get("CAUCE_NODOS_COORDINADOR") or LAB / "nodos-coordinador")   # componente instalado por E14
 RES: list[tuple[str, str, str]] = []
 
 
@@ -135,9 +134,20 @@ def main() -> int:
         ver("OK" if isinstance(g, dict) and "external_sends_allowed" in g else "FALLA", "Forms↔NE: la vista de la sesión lleva «network_gate»",
             f"permite envíos externos: {g.get('external_sends_allowed')} ({g.get('code')})" if g else str(st))
 
-    print("4. Coordinador de nodos remotos")
-    head = git(["rev-parse", "--short", "HEAD"], COORD) if COORD.exists() else ""
-    ver("OK" if head.startswith(COORD_COMMIT) else "AVISO", f"coordinador en {COORD_COMMIT}", head or "no instalado (la sección de nodos queda vacía)")
+    print("4. Coordinador de nodos remotos (componente opcional instalado por E14)")
+    fijado = (vers.get("coordinador_nodos") or {}).get("commit", "")
+    try:
+        inst_c = (COORD / ".commit").read_text("utf-8").strip()
+    except OSError:
+        inst_c = ""
+    ver("OK" if inst_c and inst_c == fijado else "AVISO", f"coordinador instalado en el commit fijado ({fijado[:7]})",
+        inst_c[:7] or "no instalado: Cauce funciona igual y la sección de nodos queda vacía")
+    dc = LAB / "datos" / "nodos-coordinador"
+    ver("OK" if (dc / "nodes.json").exists() or not inst_c else "AVISO", "datos del coordinador dentro de datos/ (entran en el respaldo)",
+        "con registro de nodos" if (dc / "nodes.json").exists() else "sin nodos registrados")
+    toks = list(dc.glob("node-*.token")) if dc.exists() else []
+    claro = [t.name for t in toks if not t.read_bytes().startswith((b"CAUCE-DPAPI1", b"CAUCE-PLAIN1")) or t.read_bytes().startswith(b"CAUCE-PLAIN1")]
+    ver("OK" if not claro else "FALLA", "credenciales de los nodos cifradas (no en claro)", f"{len(toks)} archivo(s)" if not claro else ", ".join(claro))
     pub = (nodos or {}).get("publisher") if isinstance(nodos, dict) else None
     ver("OK" if pub == "activo" else "AVISO", "publicador de nodos activo", str(pub))
 

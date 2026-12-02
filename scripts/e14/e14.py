@@ -26,12 +26,14 @@ Mismo guion que E13 (scripts/e13/e13.py, que a su vez reutiliza E10) con OTRA co
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
 import time
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -191,6 +193,7 @@ def instalar(esperado: str | None, fuente_forms: str | None = None) -> int:
             return 1
     else:
         _aviso_modo()
+    E.decir(instalar_coordinador_nodos())        # componente OPCIONAL: si falla, la instalación sigue y Cauce funciona sin él
     E.decir("Instalación E14: OK. E11, E12 y E13 no se han tocado.")
     return 0
 
@@ -294,15 +297,108 @@ def _datos_ne() -> Path:
 
 
 def _coordinador_nodos() -> Path:
-    return Path(os.environ.get("CAUCE_NODOS_COORDINADOR") or (_home / "cauce-nodo-remoto"))
+    """Coordinador de nodos remotos INSTALADO por E14 (commit fijado en versiones_e14.json). CAUCE_NODOS_COORDINADOR lo
+    sustituye solo para pruebas."""
+    return Path(os.environ.get("CAUCE_NODOS_COORDINADOR") or (E.e10_lab() / "nodos-coordinador"))
+
+
+def _datos_coordinador() -> Path:
+    """Sus datos (registro de nodos y credenciales cifradas con DPAPI, resultados, auditoría) viven DENTRO de datos/ de E14:
+    así entran en `respaldar` y vuelven con `restaurar`. Las credenciales no se exportan en claro: el respaldo lleva los
+    archivos tal como los guarda el coordinador (cifrados para el usuario de Windows)."""
+    return E.e10_lab() / "datos" / "nodos-coordinador"
+
+
+def _download_zip(url: str, limite_s: float = 240.0, max_bytes: int = 60 * 1024 * 1024) -> bytes:
+    """Descarga con límite TOTAL de tiempo y de tamaño (una conexión colgada ya dejó una instalación parada 20 min)."""
+    fin = time.monotonic() + limite_s
+    out = bytearray()
+    with urllib.request.urlopen(url, timeout=30) as r:
+        while True:
+            if time.monotonic() > fin:
+                raise TimeoutError("la descarga superó el tiempo máximo")
+            b = r.read(65536)
+            if not b:
+                return bytes(out)
+            out += b
+            if len(out) > max_bytes:
+                raise OSError("la descarga supera el tamaño máximo")
+
+
+def instalar_coordinador_nodos() -> str:
+    """Instala el coordinador de nodos remotos en el commit EXACTO de versiones_e14.json (carpeta nodos-coordinador) y migra
+    el registro de nodos anterior si lo hay. Es un componente opcional: un fallo aquí solo se avisa."""
+    try:
+        v = json.loads((AQUI / "versiones_e14.json").read_text("utf-8")).get("coordinador_nodos")
+    except (OSError, ValueError):
+        v = None
+    if not v:
+        return "nodos remotos: coordinador no definido en versiones_e14.json (no se instala)"
+    destino, marca = _coordinador_nodos(), _coordinador_nodos() / ".commit"
+    try:
+        if marca.read_text("utf-8").strip() == v["commit"] and (destino / "cauce" / "remote" / "coordinator.py").exists():
+            return f"nodos remotos: coordinador {v['commit'][:7]} ya instalado"
+    except OSError:
+        pass
+    try:
+        fuente = os.environ.get("CAUCE_E14_FUENTE_COORDINADOR")
+        tmp = destino.with_name(destino.name + ".tmp")
+        shutil.rmtree(tmp, ignore_errors=True)
+        if fuente:                                                # instalación sin red desde un clon local
+            head = subprocess.run(["git", "-C", fuente, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+            if head != v["commit"]:
+                raise ValueError(f"la fuente local está en {head[:7]}, no en {v['commit'][:7]}")
+            shutil.copytree(fuente, tmp, ignore=shutil.ignore_patterns(".git", "__pycache__", "reports"))
+        else:
+            E.decir(f"  Descargando coordinador de nodos remotos {v['commit'][:7]} …")
+            z = zipfile.ZipFile(io.BytesIO(_download_zip(f"https://codeload.github.com/{v['repo']}/zip/{v['commit']}")))
+            raiz = z.namelist()[0].split("/")[0]
+            if not raiz.endswith(v["commit"]):
+                raise ValueError("el archivo descargado no corresponde al commit fijado")
+            z.extractall(tmp.parent / (tmp.name + "-x"))
+            shutil.move(str(tmp.parent / (tmp.name + "-x") / raiz), str(tmp))
+            shutil.rmtree(tmp.parent / (tmp.name + "-x"), ignore_errors=True)
+        if not (tmp / "cauce" / "remote" / "coordinator.py").exists():
+            raise ValueError("el archivo no trae el coordinador (cauce/remote/coordinator.py)")
+        (tmp / ".commit").write_text(v["commit"] + "\n", "utf-8")
+        anterior = destino.with_name(destino.name + ".anterior")
+        shutil.rmtree(anterior, ignore_errors=True)
+        if destino.exists():
+            destino.rename(anterior)
+        tmp.rename(destino)
+        shutil.rmtree(anterior, ignore_errors=True)
+    except Exception as e:  # noqa: BLE001
+        return (f"AVISO nodos remotos: no se pudo instalar el coordinador ({type(e).__name__}: {e}). Cauce funciona igual; la "
+                "sección de nodos quedará vacía. Se reintenta al volver a instalar.")
+    migrados = _migrar_datos_coordinador()
+    return f"nodos remotos: coordinador {v['commit'][:7]} instalado" + (f"; {migrados} archivo(s) del registro anterior migrados" if migrados else "")
+
+
+def _migrar_datos_coordinador() -> int:
+    """Una sola vez: si el coordinador se usaba ya con sus datos en %LOCALAPPDATA%\\CauceNetworkEngine\\remote, se COPIAN a
+    datos/nodos-coordinador (los originales no se tocan). Las credenciales se copian tal cual, ya cifradas."""
+    nuevo = _datos_coordinador()
+    if (nuevo / "nodes.json").exists():
+        return 0
+    base = os.environ.get("LOCALAPPDATA") or str(_home / "AppData" / "Local")
+    viejo = Path(base) / "CauceNetworkEngine" / "remote"
+    if not (viejo / "nodes.json").exists():
+        return 0
+    nuevo.mkdir(parents=True, exist_ok=True)
+    n = 0
+    for f in viejo.iterdir():
+        if f.is_file():
+            shutil.copy2(f, nuevo / f.name)
+            n += 1
+    return n
 
 
 def iniciar_publicador_nodos() -> str:
-    """Arranca (una sola vez) el publicador que alimenta «Conexiones → Nodos remotos». Sin coordinador instalado, no hace
-    nada. No abre puertos ni toca Windows: solo habla con los nodos que Diego registró, por Tailscale."""
+    """Arranca (una sola vez) el publicador que alimenta «Conexiones → Nodos remotos». Sin coordinador instalado o si no
+    arranca, Cauce sigue igual: solo falta esa sección. No abre puertos ni toca Windows."""
     coord = _coordinador_nodos()
     if not (coord / "cauce" / "remote" / "coordinator.py").exists() or os.environ.get("CAUCE_E14_SIN_NODOS") == "1":
-        return "nodos remotos: sin coordinador instalado (no se inicia el publicador)"
+        return "nodos remotos: sin coordinador instalado (no se inicia el publicador; Cauce funciona igual)"
     pidf = _datos_ne() / "nodos_remotos_publicador.pid"
     try:
         if _pid_vivo(int(pidf.read_text().strip())):
@@ -311,8 +407,13 @@ def iniciar_publicador_nodos() -> str:
         pass
     log = open(E.e10_lab() / "informes" / "nodos_remotos_publicador.log", "ab")
     p = subprocess.Popen([sys.executable, str(AQUI / "nodos_remotos_publicador.py"), "--coordinador", str(coord),
-                          "--datos", str(_datos_ne())], cwd=str(RAIZ), stdout=log, stderr=log,
-                         creationflags=0x00000200 | 0x08000000 if E.WINDOWS else 0, start_new_session=not E.WINDOWS)
+                          "--datos", str(_datos_ne()), "--datos-coordinador", str(_datos_coordinador())], cwd=str(RAIZ),
+                         stdout=log, stderr=log, creationflags=0x00000200 | 0x08000000 if E.WINDOWS else 0,
+                         start_new_session=not E.WINDOWS)
+    time.sleep(3.0)
+    if p.poll() is not None:
+        return (f"AVISO nodos remotos: el publicador terminó al arrancar (código {p.returncode}; ver informes/"
+                "nodos_remotos_publicador.log). Cauce funciona igual; la sección de nodos queda sin datos.")
     return f"nodos remotos: publicador iniciado (PID {p.pid})"
 
 

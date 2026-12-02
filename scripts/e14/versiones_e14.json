@@ -24,5 +24,12 @@
     "network_engine": 8880,
     "servidor_laboratorio": 8870
   },
-  "_puertos": "Base del laboratorio; E14 los desplaza +500 como E13 (Monitor 8600, Forms 9365, Network Engine 9380, portal propio 9370; proxy de salida 9399)."
+  "_puertos": "Base del laboratorio; E14 los desplaza +500 como E13 (Monitor 8600, Forms 9365, Network Engine 9380, portal propio 9370; proxy de salida 9399).",
+  "coordinador_nodos": {
+    "repo": "dass-666/cauce-network-engine",
+    "commit": "d233945a0fb06d5504abd0e1df2819bb18831446",
+    "rama": "claude/nodo-remoto-tailscale",
+    "version": "0.1.0",
+    "_nota": "E22: coordinador de nodos remotos (PR #19), instalado en nodos-coordinador con su commit exacto. Componente OPCIONAL: sin él Cauce funciona igual y la sección de nodos queda vacía. Sus datos viven en datos/nodos-coordinador (entran en el respaldo; credenciales cifradas con DPAPI)."
+  }
 }
