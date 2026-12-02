@@ -40,6 +40,13 @@ cd tests && python -m unittest -v   # pruebas
 
 En Windows: [docs/WINDOWS.md](docs/WINDOWS.md) (instalación aislada con `scripts\windows\install.cmd`).
 
+## Nodos remotos (en borrador, solo simulado)
+
+`python -m cauce.remote` añade un agente ligero para un equipo de otro domicilio, alcanzable solo por Tailscale, y un
+coordinador en la MSI. Ejecuta consultas de solo lectura contra una lista blanca de servicios propios; no es un proxy
+y no toca rutas ni cortafuegos. **Probado únicamente en simulación local**; falta la prueba física.
+Ver [docs/NODO_REMOTO.md](docs/NODO_REMOTO.md) e [instrucciones de integración](docs/INTEGRACION_NODO_REMOTO_MSI.md).
+
 ## Arquitectura
 
 ```
