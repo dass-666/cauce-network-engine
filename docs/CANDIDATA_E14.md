@@ -10,7 +10,7 @@ repositorio (ninguna se ha fusionado en `main`). Datos ficticios, solo instancia
 | Network Engine | dass-666/cauce-network-engine | `claude/project-thread-ftl439` | el de esta candidata (ver `estado.json`; la comprobación lo muestra) | 0.2.0.dev0 | #18 |
 | Monitor | dass-666/Cauce-monitor-engine | `claude/project-thread-ftl439` | `0e751dd` | 2.2.2-dev | #20 |
 | Forms | dass-666/CAUCE-UNIVERSAL-CONEXION | `claude/project-thread-ftl439` | `1306e2a` | 0.2.0rc2 | — |
-| Coordinador de nodos remotos (dependencia opcional, **fuera** de la instalación) | dass-666/cauce-network-engine | `claude/nodo-remoto-tailscale` (PR #19) | `d233945` | 0.1.0 | #19 |
+| Coordinador de nodos remotos (**componente opcional** de la instalación, en `nodos-coordinador`) | dass-666/cauce-network-engine | `claude/nodo-remoto-tailscale` (PR #19) | `d233945` | 0.1.0 | #19 |
 
 El commit de Network Engine de la candidata es el que fija `scripts/e14/versiones_e14.json` en la instalación; la orden
 `python scripts/e14/compatibilidad_e14.py` lo compara con la rama local y con lo publicado.
@@ -43,8 +43,8 @@ marcha». Ahora `respaldar` y `restaurar` los descartan (con el publicador deten
 ## 3. Arranque conjunto
 
 `INICIAR_E14.cmd` (o el botón del panel) arranca, en este orden: portal de citas → Network Engine → Monitor → Forms (puesto aislado
-por la puerta firmada) → portal propio → **publicador de nodos** (solo si existe el coordinador; `CAUCE_E14_SIN_NODOS=1` lo
-omite). «Iniciar Cauce» usa enlaces **simulados**; «Iniciar (mediciones reales)» mide este equipo. `DETENER_E14.cmd` los
+por la puerta firmada) → portal propio → **publicador de nodos** (solo si el coordinador está instalado y arranca;
+`CAUCE_E14_SIN_NODOS=1` lo omite; si falla se avisa y el resto sigue). «Iniciar Cauce» usa enlaces **simulados**; «Iniciar (mediciones reales)» mide este equipo. `DETENER_E14.cmd` los
 detiene todos, incluido el publicador. E14 y E13 usan los mismos puertos: no corren a la vez.
 
 Valores por omisión al arrancar: consultas de continuidad **pausadas**; consultas automáticas de **todos** los nodos
@@ -68,9 +68,10 @@ python e14.py restaurar <zip>                                  # exige la huella
   estado de sesiones restaurado se trata como copia anterior). Hay que revisarlas desde «Conexiones» o Monitor; no se resuelven solas.
 - Nota operativa: la instalación descarga de GitHub sin límite de tiempo; una descarga colgada la dejó 20 min parada
   (se cortó el proceso y se repitió sin pérdida: `.anterior` se recupera solo).
-- **Fuera del respaldo de E14**: el coordinador de nodos remotos (`cauce-nodo-remoto`, `%LOCALAPPDATA%\CauceNetworkEngine\remote`)
-  y las credenciales de los nodos. En otro equipo hay que clonar el coordinador en `d233945` y volver a registrar los nodos
-  (la credencial se recibe de nuevo desde el nodo).
+- **Coordinador de nodos remotos**: se instala con la candidata en su commit exacto (`nodos-coordinador`) y sus datos están en
+  `datos
+odos-coordinador`, dentro del respaldo (credenciales cifradas con DPAPI, nunca en claro). En otro usuario o equipo hay que
+  volver a registrar los nodos. Si no está o no arranca, Cauce funciona igual. Paquete instalable y actualización: `ACTUALIZACION_E14.md`.
 
 ## 5. Bloqueos pendientes de validación física (no resueltos)
 
