@@ -77,8 +77,9 @@ class FakeCoordinator:
 
 class Reloj:
     def __init__(self):
-        # alineado al principio de un hueco de 10 min: los saltos de 10 s o 70 s de las pruebas caen siempre donde se espera
-        self.t = (int(time.time() // 600) + 1) * 600 + 5.0
+        # al principio del minuto en curso (nunca por delante del reloj real): los saltos de 10 s o 70 s caen siempre en el
+        # hueco esperado y ninguna orden llega a parecer caducada (la antigüedad de una orden usa el reloj real al crearla)
+        self.t = int(time.time() // 60) * 60 + 1.0
 
     def __call__(self):
         return self.t
@@ -213,7 +214,7 @@ class PublicadorTest(unittest.TestCase):
     def test_orden_caducada_y_orden_mala_no_paran_al_publicador(self):
         pub, co, clk, d = _pub()
         r = _orden(d, "register", "casa2", url="http://100.100.2.3:8790", token=TOKEN)
-        clk.t += NR.ORDER_TTL_S + 5
+        clk.t += NR.ORDER_TTL_S + 120
         pub.tick()
         clk.t = time.time()
         _orden(d, "rename", "inexistente", name="x")
