@@ -42,7 +42,9 @@ def archivos(raiz: Path):
 
 
 def sha(p: Path) -> str:
-    return hashlib.sha256(p.read_bytes()).hexdigest()
+    """SHA-256 con finales de línea normalizados a LF: en Windows git puede guardar la copia con CRLF y el contenido
+    sigue siendo el mismo. Las huellas del contrato son de los archivos de RC3 con LF."""
+    return hashlib.sha256(p.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
 def comprobar(raiz: Path, base: str | None = None) -> dict:
