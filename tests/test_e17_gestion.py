@@ -534,3 +534,22 @@ class PuertaDeEnvioTest(unittest.TestCase):
             self.assertFalse(v["network_gate"]["external_sends_allowed"])
         finally:
             api.stop()
+
+
+class NodosRemotosVistaTest(unittest.TestCase):
+    def test_vista_con_lista_blanca_y_frescura(self):
+        from cauce.vista_gestion import remote_nodes_view
+        d = tempfile.mkdtemp()
+        self.assertFalse(remote_nodes_view(d, time.time())["configured"])
+        now = time.time()
+        doc = {"updated_at": now - 5, "nodes": [{"id": "n1", "state": "online", "rtt_ms": 12.5, "address": "100.1.2.3:8790",
+               "token": "cr1.secreto", "targets": ["a"], "interfaces": [{"name": "Ethernet", "kind": "ethernet", "ips": ["192.168.1.9"]}],
+               "recent": [{"target": "a", "outcome": "ok", "total_ms": 1.2, "secreto": "x"}]}]}
+        with open(os.path.join(d, "nodos_remotos.json"), "w", encoding="utf-8") as fh:
+            json.dump(doc, fh)
+        v = remote_nodes_view(d, now)
+        self.assertEqual((v["stale"], v["nodes"][0]["state"], v["nodes"][0]["egress_verified"]), (False, "online", False))
+        self.assertNotIn("cr1.secreto", json.dumps(v))
+        self.assertNotIn("secreto", v["nodes"][0]["recent"][0])
+        old = remote_nodes_view(d, now + 3600)                      # el coordinador dejó de publicar
+        self.assertEqual((old["stale"], old["nodes"][0]["state"], old["nodes"][0]["last_state"]), (True, "sin_actualizar", "online"))

@@ -49,6 +49,13 @@ CAPABILITIES: list[dict[str, str]] = [
                   "vuelven tras retorno_s estable; consultas GET verificadas por la IP de origen; 429/403 las detiene. "
                   "Probado con el simulador y con sockets reales en la MSI (una sola salida: Wi‑Fi).",
      "falta": "Un segundo enlace con internet a la vez (cable Ethernet o teléfono por USB) para ver la conmutación real."},
+    {"id": "nodo_remoto", "nombre": "Nodo remoto por Tailscale (otro domicilio): consultas a servicios propios",
+     "estado": "real_sin_hardware",
+     "evidencia": "Probado en la MSI con el nodo «nodo-prueba» de otro equipo: ping, autenticación (401 sin credencial), "
+                  "check y consultas a su servicio propio con resultados que llegan del equipo remoto. «Conexiones» "
+                  "muestra su disponibilidad y latencia (lo publica el coordinador; este motor no habla con el nodo).",
+     "falta": "Salida pública a internet NO verificada: hace falta un servidor propio con IP pública que informe qué IP "
+              "ve. Los destinos del nodo de prueba son locales de ese equipo (127.0.0.1)."},
     {"id": "trafico_navegador", "nombre": "Llevar el navegador de Forms por un enlace elegido",
      "estado": "no_implementada",
      "evidencia": "A propósito: el navegador sale por la ruta predeterminada de Windows. El motor solo ATRIBUYE a cada "

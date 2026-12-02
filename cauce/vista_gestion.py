@@ -161,3 +161,52 @@ def management_view(e) -> dict[str, Any]:
             "Las tareas del motor solo van a destinos de laboratorio permitidos (lab.allowed_hosts).",
         ],
     }
+
+
+# ---------------------------------------------------------------------------------------------------- nodos remotos
+REMOTE_FILE = "nodos_remotos.json"
+REMOTE_STALE_S = 90.0
+
+
+def remote_nodes_view(data_dir: str, now: float) -> dict[str, Any]:
+    """E19 · Nodos remotos (ver el coordinador de la rama de nodos remotos). Este motor NO habla con los nodos ni importa
+    su código: solo MUESTRA el estado que el coordinador deja en ``nodos_remotos.json`` de su carpeta de datos.
+    Lista blanca de campos y comprobación de frescura: un estado viejo no se presenta como actual."""
+    import json
+    import os
+    path = os.path.join(data_dir, REMOTE_FILE)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        return {"configured": False, "nodes": [], "note": "Sin coordinador de nodos remotos publicando estado."}
+    updated = doc.get("updated_at")
+    age = round(now - updated, 1) if isinstance(updated, (int, float)) else None
+    stale = age is None or age > REMOTE_STALE_S
+    nodes = []
+    for n in (doc.get("nodes") or [])[:20]:
+        if not isinstance(n, dict):
+            continue
+        state = str(n.get("state") or "desconocido")[:20]
+        nodes.append({
+            "id": str(n.get("id") or "")[:40], "hostname": str(n.get("hostname") or "")[:60] or None,
+            "address": str(n.get("address") or "")[:60],
+            "state": "sin_actualizar" if stale else state, "last_state": state,
+            "rtt_ms": n.get("rtt_ms") if isinstance(n.get("rtt_ms"), (int, float)) else None,
+            "version": str(n.get("version") or "")[:20] or None, "detail": str(n.get("detail") or "")[:160],
+            "checked_at": n.get("checked_at") if isinstance(n.get("checked_at"), (int, float)) else None,
+            "targets": [str(t)[:40] for t in (n.get("targets") or [])][:20],
+            "cooling_down": {str(k)[:40]: v for k, v in (n.get("cooling_down") or {}).items()
+                             if isinstance(v, (int, float))} if isinstance(n.get("cooling_down"), dict) else {},
+            "interfaces": [{"name": str(i.get("name"))[:60], "kind": str(i.get("kind"))[:12],
+                            "ips": [str(x)[:45] for x in (i.get("ips") or [])][:4], "gateway": i.get("gateway")}
+                           for i in (n.get("interfaces") or []) if isinstance(i, dict)][:12],
+            "egress_verified": bool(n.get("egress_verified")),
+            "egress_note": str(n.get("egress_note") or "")[:200],
+            "recent": [{k: r.get(k) for k in ("target", "kind", "outcome", "http_status", "total_ms", "local_ip",
+                                               "interface", "seq", "ts") if k in r}
+                       for r in (n.get("recent") or []) if isinstance(r, dict)][:8],
+        })
+    return {"configured": True, "updated_at": updated, "age_s": age, "stale": stale, "nodes": nodes,
+            "note": ("Estado publicado por el coordinador; este motor no se conecta a los nodos." if not stale else
+                     "El coordinador no ha actualizado el estado: no se da por vigente.")}

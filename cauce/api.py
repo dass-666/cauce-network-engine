@@ -318,6 +318,12 @@ class CauceAPI:
                 return _cont(lambda: e.continuity.stop(actor))
             return _cont(lambda: {"consulta": e.continuity.consulta(manual=True), "estado": e.continuity.view()})
 
+        @r("GET", P + "/remote-nodes")
+        def remote_nodes(req, m, q, body):
+            from .vista_gestion import remote_nodes_view
+            self._only_params(q, ())
+            return remote_nodes_view(e.cfg["data_dir"], time.time())
+
         @r("GET", P + "/capabilities")
         def caps(req, m, q, body):
             from .capacidades import capabilities

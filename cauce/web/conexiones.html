@@ -101,6 +101,14 @@
     <div id="interrupted"></div>
   </section>
 
+  <section id="remSec">
+    <h2>Nodos remotos (otro domicilio, por Tailscale)</h2>
+    <p class="muted" style="margin-top:-4px">Un nodo ejecuta consultas de solo lectura a SUS servicios propios. Se distinguen tres cosas:
+      <b>comunicación privada</b> MSI↔nodo por Tailscale, <b>interfaz física</b> del nodo y <b>salida pública a internet</b> (solo cuenta como
+      verificada si un servidor propio informa la IP que ve). Un rechazo del servicio nunca cambia de nodo.</p>
+    <div id="remBody"></div>
+  </section>
+
   <section>
     <h2>¿Por dónde saldría una operación?</h2>
     <div class="row">
@@ -287,7 +295,23 @@ function render(d) {
       + ` <button onclick="simPhone('plug')">Enchufar teléfono USB</button><button onclick="simPhone('unplug')">Desenchufar teléfono</button>`;
   }
 }
-async function refresh() { try { render(await api("GET", "/management")); } catch (e) { /* ya avisado */ } }
+async function refresh() { try { render(await api("GET", "/management")); renderRemote(await api("GET", "/remote-nodes")); } catch (e) { /* ya avisado */ } }
+const REMST = { online:["ok","Disponible"], offline:["bad","Sin respuesta"], unauthorized:["bad","Credencial rechazada"], mismatch:["bad","Identidad distinta"],
+  locked:["warn","Credenciales bloqueadas"], error:["bad","Error"], sin_actualizar:["warn","Sin actualizar"], desconocido:["gray","Desconocido"] };
+function renderRemote(r) {
+  const el = document.getElementById("remBody");
+  if (!r.configured) { el.innerHTML = `<p class="muted">${esc(r.note)}</p>`; return; }
+  el.innerHTML = `<p class="muted">${esc(r.note)} · estado de hace ${esc(r.age_s)} s</p>` + (r.nodes.map(n => `<div class="card" data-nodo="${esc(n.id)}" style="margin-bottom:10px">
+    <div class="row"><h3 style="flex:1">${esc(n.id)}${n.hostname ? " · " + esc(n.hostname) : ""}</h3>${tag(REMST[n.state] || ["gray", n.state])}</div>
+    <div class="kv"><span>Comunicación privada</span><span>Tailscale <small>${esc(n.address)}</small> · <b data-rtt="${esc(n.rtt_ms)}">${n.rtt_ms != null ? esc(n.rtt_ms) + " ms" : "—"}</b> ida y vuelta${n.version ? " · v" + esc(n.version) : ""}</span>
+      <span>Interfaz física del nodo</span><span>${n.interfaces.filter(i => i.ips.length && i.kind !== "vpn").map(i => `${esc(i.name)} (${esc(i.kind)}) ${esc(i.ips.join(", "))}`).join("; ") || "<small>sin informar</small>"}</span>
+      <span>Salida pública a internet</span><span>${n.egress_verified ? tag(["ok","Verificada"]) : tag(["warn","NO verificada"])} <small>${esc(n.egress_note || "sin servidor propio que informe la IP")}</small></span>
+      <span>Destinos autorizados</span><span><small>${esc(n.targets.join(", ") || "—")}</small>${Object.keys(n.cooling_down).length ? " " + tag(["warn","en espera tras un rechazo: " + Object.keys(n.cooling_down).join(", ")]) : ""}</span></div>
+    ${n.detail ? `<small>${esc(n.detail)}</small>` : ""}
+    ${n.recent.length ? `<table><thead><tr><th>Consulta</th><th>Resultado</th><th>En el nodo</th><th>Salió por</th></tr></thead><tbody>${n.recent.map(x => `<tr><td>${esc(x.target)} <small>${esc(x.kind)}</small></td>
+      <td>${tag([x.outcome === "ok" ? "ok" : "warn", x.outcome])}${x.http_status ? " HTTP " + esc(x.http_status) : ""}</td><td>${x.total_ms != null ? esc(x.total_ms) + " ms" : "—"}</td>
+      <td><small>${esc(x.local_ip || "—")}${x.interface ? " · " + esc(x.interface) : ""}</small></td></tr>`).join("")}</tbody></table>` : ""}</div>`).join("") || `<p class="muted">Ningún nodo registrado.</p>`);
+}
 async function detect() { const b = document.getElementById("btnDetect"); b.disabled = true; try { const r = await api("POST", "/discovery/refresh", {}); toast(`Detección hecha: ${r.found} interfaces en ${r.last.duration_ms} ms`); } finally { b.disabled = false; refresh(); } }
 async function setUse(id, use) { const r = await api("POST", `/connections/${encodeURIComponent(id)}/policy`, { use, actor: "pantalla Conexiones" });
   toast(`Uso cambiado a «${USE[use]}»` + (r.leases_moved ? ` · ${r.leases_moved} ruta(s) movidas` : "") + (r.leases_without_alternative ? ` · ${r.leases_without_alternative} sin alternativa` : "")); refresh(); }
