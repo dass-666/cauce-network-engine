@@ -275,6 +275,11 @@ class Engine:
         if egress and egress in {c.id for c in conns}:
             in_use.add(egress)               # la salida de Windows la usan el navegador y todo lo que no pide ruta
         in_use &= {c.id for c in conns} | in_use      # una conexión desaparecida sigue contando como perdida
+        # E18c: una conexión recién aparecida y aún SIN MEDIR no está «perdida». Visto en la MSI al enchufar el teléfono:
+        # Windows pasó a salir por él antes del primer sondeo y se abrió un incidente falso de 21 s.
+        present = {c.id for c in conns}
+        in_use = {cid for cid in in_use if cid not in present
+                  or snap.get(cid, {}).get("state", Health.UNKNOWN.value) != Health.UNKNOWN.value}
         names = {c.id: c.name for c in self._all_found or conns}
         return self.recovery.update(measured, self._healthy(), in_use, names, self._operations)
 

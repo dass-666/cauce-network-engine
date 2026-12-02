@@ -157,3 +157,16 @@ class ConsumidoresTest(unittest.TestCase):
             self.assertEqual(h.getresponse().status, 403)                         # read no obtiene la IP
         finally:
             api.stop()
+
+
+class ConexionNuevaSinMedirTest(unittest.TestCase):
+    def test_enchufar_una_conexion_que_windows_usa_antes_de_medirla_no_abre_incidente(self):
+        eng, net = sim_engine()
+        eng.update_recovery()
+        from cauce.simulator import SimLink
+        from cauce.models import Kind
+        net.plug(SimLink("sim-usb", "SIM Teléfono USB", Kind.TETHER, "10.17.189.107", "10.17.189.110", "203.0.113.9", 1))
+        eng.refresh("aviso_del_sistema")
+        eng.system_egress = {"connection": {"id": "sim-usb", "name": "SIM Teléfono USB"}}   # Windows ya sale por él
+        self.assertEqual(eng.update_recovery(), "estable")
+        self.assertIsNone(eng.recovery.view()["current"])
