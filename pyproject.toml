@@ -14,7 +14,7 @@ license = {text = "Propietario - uso interno"}
 cauce = "cauce.__main__:main"
 
 [tool.setuptools]
-packages = ["cauce", "cauce.discovery"]
+packages = ["cauce", "cauce.discovery", "cauce.remote"]
 
 [tool.setuptools.package-data]
 cauce = ["web/*.html"]

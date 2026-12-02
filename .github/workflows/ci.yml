@@ -20,6 +20,8 @@ jobs:
         run: python -m unittest -v
       - name: Escenario de 10 pasos (simulador)
         run: python -m cauce scenario --out reports
+      - name: Nodo remoto (SIMULACIÓN local con dos procesos; no prueba Tailscale)
+        run: python -m cauce.remote simulate --out reports
       - name: Detección real de interfaces (Windows, solo lectura)
         if: runner.os == 'Windows'
         run: |
