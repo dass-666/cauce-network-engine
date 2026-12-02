@@ -77,7 +77,8 @@ class FakeCoordinator:
 
 class Reloj:
     def __init__(self):
-        self.t = time.time()
+        # alineado al principio de un hueco de 10 min: los saltos de 10 s o 70 s de las pruebas caen siempre donde se espera
+        self.t = (int(time.time() // 600) + 1) * 600 + 5.0
 
     def __call__(self):
         return self.t
@@ -99,6 +100,14 @@ def _leer_tok(p):
 
 def _orden(d, op, nid, **kw):
     return NR.submit_order(d, op, nid, "prueba", **kw)
+
+
+class ConstantesTest(unittest.TestCase):
+    def test_el_publicador_y_el_motor_comparten_nombres(self):
+        self.assertEqual((NP.STATUS_FILE, NP.ORDERS_DIR, NP.PID_FILE, NP.ORDER_TTL_S),
+                         (NR.STATUS_FILE, NR.ORDERS_DIR, NR.PID_FILE, NR.ORDER_TTL_S))
+        self.assertTrue(NP.pid_alive(os.getpid()))
+        self.assertFalse(NP.pid_alive(2 ** 22 + 99))
 
 
 class OrdenesTest(unittest.TestCase):

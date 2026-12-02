@@ -33,26 +33,44 @@ CONFIG_FILE = "nodos_remotos_config.json"
 RESTRICTION_CODES = {"target_cooling_down", "rate_limited", "too_many_requests", "node_busy"}
 
 
-def _modulo_nr():
-    """cauce.nodos_remotos de ESTA instalación de Network Engine (constantes y validaciones comunes)."""
-    raiz = os.path.dirname(os.path.dirname(AQUI))
-    if raiz not in sys.path:
-        sys.path.insert(0, raiz)
-    from cauce import nodos_remotos
-    return nodos_remotos
+# Constantes COMUNES con cauce/nodos_remotos.py (la prueba tests/test_e20_nodos_remotos.py comprueba que coinciden). No se
+# importa ese módulo: este proceso usa el paquete «cauce» del coordinador (otra copia de Network Engine) y los dos
+# paquetes no pueden convivir en el mismo intérprete.
+STATUS_FILE = "nodos_remotos.json"
+ORDERS_DIR = "nodos_ordenes"
+PID_FILE = "nodos_remotos_publicador.pid"
+ORDER_TTL_S = 600.0
+
+
+def pid_alive(pid: int) -> bool:
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    if sys.platform != "win32":
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+    import ctypes
+    h = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))
+    if not h:
+        return False
+    code = ctypes.c_ulong()
+    ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
+    ctypes.windll.kernel32.CloseHandle(h)
+    return code.value == 259
 
 
 class Publicador:
     def __init__(self, co, datos: str, clock: Callable[[], float] = time.time, pid: Optional[int] = None,
                  read_secret: Optional[Callable[[str], str]] = None):
         self.co, self.datos, self.clock = co, datos, clock
-        self.NR = _modulo_nr()
         self.pid = pid if pid is not None else os.getpid()
         self.started = clock()
         self.errors, self.last_error = 0, None
         self.cfg_path = os.path.join(datos, CONFIG_FILE)
-        self.status_path = os.path.join(datos, self.NR.STATUS_FILE)
-        self.orders_dir = os.path.join(datos, self.NR.ORDERS_DIR)
+        self.status_path = os.path.join(datos, STATUS_FILE)
+        self.orders_dir = os.path.join(datos, ORDERS_DIR)
         self._read_secret = read_secret
         self.cfg = self._load()
         self.nodes: dict[str, dict] = {}          # último check publicado por nodo
@@ -127,7 +145,7 @@ class Publicador:
             op, nid = str(o.get("op")), str(o.get("node_id"))
             tok = os.path.join(self.orders_dir, str(o.get("token_file") or "_"))
             try:
-                if self.clock() - float(o.get("created_at") or 0) > self.NR.ORDER_TTL_S:
+                if self.clock() - float(o.get("created_at") or 0) > ORDER_TTL_S:
                     self._done(oid, op, nid, False, "expired", "La orden caducó sin atenderse (10 min): repítala")
                 else:
                     self._run_order(oid, op, nid, o, tok)
@@ -315,10 +333,6 @@ class Publicador:
         self.publish()
 
 
-def _pid_file(datos: str, NR) -> str:
-    return os.path.join(datos, NR.PID_FILE)
-
-
 def main(argv: Optional[list[str]] = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
 
@@ -328,17 +342,16 @@ def main(argv: Optional[list[str]] = None) -> int:
     coord_dir = opt("--coordinador", os.path.join(home, "cauce-nodo-remoto"))
     datos = opt("--datos", os.path.join(home, "cauce-lab-e14", "datos", "network-engine"))
     sys.path.insert(0, coord_dir)
-    NR = _modulo_nr()
     try:
         from cauce.remote.coordinator import Coordinator
     except ImportError:
         print("No se encuentra el coordinador de nodos remotos en", coord_dir)
         return 2
-    pf = _pid_file(datos, NR)
+    pf = os.path.join(datos, PID_FILE)
     try:
         with open(pf) as fh:
             otro = int(fh.read().strip())
-        if otro != os.getpid() and NR.pid_alive(otro):
+        if otro != os.getpid() and pid_alive(otro):
             print(f"Ya hay un publicador en marcha (PID {otro}).")
             return 0
     except (OSError, ValueError):
