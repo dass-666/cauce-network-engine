@@ -28,33 +28,8 @@ HOME = Path(os.environ.get("USERPROFILE") or Path.home())
 SALIDA = Path(os.environ.get("CAUCE_E14_PAQUETES") or HOME / "cauce-e14-paquetes")
 BUNDLE = "cauce-network-engine.bundle"
 
-INSTALAR_CMD = r'''@echo off
-rem Cauce E14 · versión candidata {corto} · instala o ACTUALIZA (laboratorio, datos ficticios).
-rem Uso: INSTALAR_CANDIDATA.cmd [carpeta]   (por omisión %USERPROFILE%\cauce-e14-candidata)
-setlocal
-set "DEST=%~1"
-if "%DEST%"=="" set "DEST=%USERPROFILE%\cauce-e14-candidata"
-set "COMMIT={commit}"
-set "RAMA={rama}"
-where git >nul 2>nul || (echo ERROR: hace falta git & exit /b 2)
-where python >nul 2>nul || (echo ERROR: hace falta Python 3.10 o superior & exit /b 2)
-if not exist "%DEST%\ne-src\.git" git clone -q "%~dp0{bundle}" "%DEST%\ne-src" || (echo ERROR: no se pudo clonar el paquete & exit /b 2)
-git -C "%DEST%\ne-src" bundle verify "%~dp0{bundle}" >nul 2>nul || (echo ERROR: el paquete esta danado & exit /b 2)
-git -C "%DEST%\ne-src" status --short | findstr /r "." >nul && (echo ERROR: la carpeta %DEST%\ne-src tiene cambios sin guardar & exit /b 2)
-if exist "%USERPROFILE%\cauce-lab-e14\estado.json" (
-  echo Deteniendo E14 y respaldando los datos antes de actualizar...
-  python "%DEST%\ne-src\scripts\e14\e14.py" detener
-  python "%DEST%\ne-src\scripts\e14\e14.py" respaldar || exit /b 2
-)
-git -C "%DEST%\ne-src" fetch -q "%~dp0{bundle}" "refs/heads/%RAMA%" || exit /b 2
-git -C "%DEST%\ne-src" checkout -q --detach %COMMIT% || exit /b 2
-for /f %%h in ('git -C "%DEST%\ne-src" rev-parse HEAD') do set "HEAD=%%h"
-if /i not "%HEAD%"=="%COMMIT%" (echo ERROR: el commit no coincide & exit /b 2)
-python "%DEST%\ne-src\scripts\e14\e14.py" instalar --esperado %COMMIT% || exit /b 2
-echo.
-echo Listo. Inicie con: python "%DEST%\ne-src\scripts\e14\e14.py" iniciar --real
-echo y compruebe con:   python "%DEST%\ne-src\scripts\e14\compatibilidad_e14.py"
-'''
+PAQUETE_DIR = AQUI / "paquete"
+ARCHIVOS_INSTALADOR = ("candidata.ps1", "INSTALAR_CANDIDATA.cmd", "ACTUALIZAR_CANDIDATA.cmd")
 
 
 def sha256(p: Path) -> str:
@@ -101,7 +76,8 @@ def crear() -> int:
         with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(b, BUNDLE)
             z.writestr("manifiesto.json", json.dumps(man, ensure_ascii=False, indent=2))
-            z.writestr("INSTALAR_CANDIDATA.cmd", INSTALAR_CMD.format(corto=commit[:7], commit=commit, rama=rama, bundle=BUNDLE).replace("\n", "\r\n"))
+            for f in ARCHIVOS_INSTALADOR:
+                z.write(PAQUETE_DIR / f, f)
             for doc in ("CANDIDATA_E14.md", "ACTUALIZACION_E14.md"):
                 if (RAIZ / "docs" / doc).exists():
                     z.write(RAIZ / "docs" / doc, doc)
@@ -152,8 +128,11 @@ def verificar(zpath: str) -> int:
             except OSError as e:
                 ver(False, f"{k}: el commit se puede descargar de GitHub", type(e).__name__)
         ver((clon / "scripts" / "e14" / "e14.py").exists() and (clon / "scripts" / "e14" / "compatibilidad_e14.py").exists(), "instalador y comprobación presentes")
-        cmd = (td / "INSTALAR_CANDIDATA.cmd").read_text("utf-8")
-        ver(ne["commit"] in cmd and "e14.py\" instalar --esperado" in cmd, "INSTALAR_CANDIDATA.cmd lleva el commit exacto")
+        ps = (td / "candidata.ps1").read_text("utf-8-sig") if (td / "candidata.ps1").exists() else ""
+        ver(all((td / f).exists() for f in ARCHIVOS_INSTALADOR), "instalador (nueva) y actualizador presentes")
+        ver("cauce-lab-e14" in ps and "Mandatory" in ps and "ACTUALIZAR" in ps and "-Modo nueva" in (td / "INSTALAR_CANDIDATA.cmd").read_text("utf-8")
+            and "-Modo actualizar" in (td / "ACTUALIZAR_CANDIDATA.cmd").read_text("utf-8"), "instalación nueva y actualización separadas; actualizar pide confirmación")
+        ver("commit" in ps and "manifiesto.json" in ps, "el instalador toma el commit del manifiesto")
         ver("consultas" in json.dumps(man) and man["consultas_automaticas"].startswith("pausadas"), "consultas automáticas pausadas por defecto (manifiesto)")
     print("Resultado:", "paquete válido" if not malos else f"{malos} fallo(s)")
     return 1 if malos else 0

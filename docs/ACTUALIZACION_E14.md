@@ -10,7 +10,9 @@ Laboratorio, datos ficticios, sin fusionar. Requisitos: Windows 11, Python 3.10+
 |---|---|
 | `cauce-network-engine.bundle` | Network Engine completo en su commit exacto (`git bundle`, sin red) |
 | `manifiesto.json` | commits de los cuatro componentes, huella del bundle, requisitos |
-| `INSTALAR_CANDIDATA.cmd` | instala la primera vez y **actualiza** si ya hay una instalación |
+| `INSTALAR_CANDIDATA.cmd <carpeta>` | instalación **nueva** y aislada: todo dentro de la carpeta (vacía); no toca ninguna instalación existente |
+| `ACTUALIZAR_CANDIDATA.cmd <laboratorio> <clon>` | **actualiza** la instalación que usted nombra; pide escribir `ACTUALIZAR` |
+| `candidata.ps1` | lo que ejecutan los dos anteriores (`/SIMULAR` no cambia nada) |
 | `CANDIDATA_E14.md`, `ACTUALIZACION_E14.md` | esta documentación |
 
 Componentes y dónde se instalan (todos en el commit exacto de `versiones_e14.json`):
@@ -30,16 +32,16 @@ Si el coordinador se usaba antes con sus datos en `%LOCALAPPDATA%\CauceNetworkEn
 
 ```powershell
 # descomprima el paquete y, en esa carpeta:
-.\INSTALAR_CANDIDATA.cmd                      # o INSTALAR_CANDIDATA.cmd C:\ruta\carpeta
-python <carpeta>\ne-src\scripts\e14\e14.py iniciar --real
-python <carpeta>\ne-src\scripts\e14\compatibilidad_e14.py     # esperado: sin fallos
+INSTALAR_CANDIDATA.cmd C:\ruta\carpeta_vacia [/SIMULAR]   # destino obligatorio; se niega si ya hay algo o es una instalación conocida
+<carpeta>\ejecutar.cmd iniciar --real          # entorno propio de esa instalación; sin accesos directos ni C:\CauceConector; respaldos en <carpeta>
 ```
 
 ## 3. Actualizar a una candidata nueva
 
 1. Verifique el paquete: `python crear_paquete_e14.py --verificar <zip>` (huella, bundle, commits y que los componentes se pueden descargar).
-2. Ejecute `INSTALAR_CANDIDATA.cmd` del paquete nuevo. Detiene E14, **respalda los datos** (incluidos los del coordinador), pasa el clon al commit nuevo
-   y llama a `e14.py instalar`, que aparta la instalación anterior y **la restaura sola si la nueva falla**.
+2. Ejecute `ACTUALIZAR_CANDIDATA.cmd <laboratorio> <clon>` (con `/SIMULAR` solo muestra qué haría). Muestra lo instalado y lo que quedará y exige escribir `ACTUALIZAR`.
+   Detiene **solo esa** instalación, hace **un** respaldo (incluidos los del coordinador), pasa el clon al commit nuevo y llama a `e14.py instalar`,
+   que aparta la anterior y **la restaura sola si la nueva falla**.
 3. `iniciar --real` y `compatibilidad_e14.py`. Las consultas automáticas de los nodos arrancan **pausadas**: se activan a mano.
 4. Tras actualizar el motor, las sesiones restauradas piden revisión humana (diseño): revíselas desde «Conexiones» o Monitor.
 
