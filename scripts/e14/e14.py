@@ -378,7 +378,7 @@ def _migrar_datos_coordinador() -> int:
     """Una sola vez: si el coordinador se usaba ya con sus datos en %LOCALAPPDATA%\\CauceNetworkEngine\\remote, se COPIAN a
     datos/nodos-coordinador (los originales no se tocan). Las credenciales se copian tal cual, ya cifradas."""
     nuevo = _datos_coordinador()
-    if (nuevo / "nodes.json").exists():
+    if (nuevo / "nodes.json").exists() or os.environ.get("CAUCE_E14_SIN_MIGRAR") == "1":
         return 0
     base = os.environ.get("LOCALAPPDATA") or str(_home / "AppData" / "Local")
     viejo = Path(base) / "CauceNetworkEngine" / "remote"
