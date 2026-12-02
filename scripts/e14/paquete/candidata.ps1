@@ -4,8 +4,9 @@ ACTUALIZAR_CANDIDATA.cmd; no se usa a mano.
 
 DOS operaciones distintas, que NO se mezclan:
   nueva        Instala en una carpeta DESTINO que usted elige (obligatoria, vacía). TODO va dentro de ella: clon, laboratorio,
-               Monitor, Forms, coordinador, navegadores, respaldos y el «perfil» (variable USERPROFILE del
-               proceso instalador). No toca E14 existente, sus respaldos, procesos, accesos directos ni C:\CauceConector.
+               Monitor, Forms, coordinador, navegadores, respaldos y las cachés de pip/npm (carpeta «perfil»; las
+               variables USERPROFILE y LOCALAPPDATA NO se cambian: rompen el python de la Tienda).
+               No toca E14 existente, sus respaldos, procesos, accesos directos ni C:\CauceConector.
                Se NIEGA si el destino ya tiene algo, está dentro de un laboratorio o instalación conocidos, o coincide con E14.
   actualizar   Actualiza una instalación EXISTENTE que usted indica (-Lab y -Clon, ambos obligatorios). Muestra qué cambiará y
                exige escribir ACTUALIZAR. Detiene esa instalación, hace UN respaldo y la actualiza. Nunca toca otra.
@@ -44,7 +45,7 @@ function Entorno([string]$lab, [string]$resp, [string]$perfil, [bool]$aislado) {
     # Variables SOLO para el proceso instalador (no cambian nada del equipo)
     $env:CAUCE_E14_LAB = $lab
     $env:CAUCE_E10_RESPALDOS = $resp
-    if ($perfil) { $env:USERPROFILE = $perfil; $env:HOME = $perfil; $env:CAUCE_E14_SIN_MIGRAR = '1' }
+    if ($perfil) { $env:PIP_CACHE_DIR = Join-Path $perfil 'pip'; $env:npm_config_cache = Join-Path $perfil 'npm'; $env:CAUCE_E14_SIN_MIGRAR = '1' }   # cachés propias; USERPROFILE NO se cambia (rompe el python de la Tienda)
     if (-not $aislado -and $perfil) { $env:CAUCE_E10_DESPLAZAMIENTO = '400'; $env:CAUCE_E10_OMITIR_PUERTOS_RC = '1' }   # instalación nueva: puertos propios, sin mirar los de otra instalación en marcha
     if ($aislado) { Remove-Item Env:CAUCE_E14_SIN_AISLAR -ErrorAction SilentlyContinue } else { $env:CAUCE_E14_SIN_AISLAR = '1' }
 }
@@ -69,7 +70,7 @@ if ($Modo -eq 'nueva') {
     $clon2 = Join-Path $dest 'ne-src'; $perfil = Join-Path $dest 'perfil'
     Write-Host "INSTALACIÓN NUEVA de la candidata $($commit.Substring(0,7)) (todo dentro de $dest)"
     Write-Host "  clon Network Engine : $clon2"; Write-Host "  laboratorio         : $lab"; Write-Host "  respaldos           : $resp"
-    Write-Host "  perfil del instalador: $perfil (USERPROFILE solo para este proceso; no se migran datos del coordinador del equipo)"
+    Write-Host "  perfil del instalador: $perfil (cachés de pip/npm solo para este proceso; no se migran datos del coordinador del equipo)"
     Write-Host "  se omiten a propósito: accesos directos, Forms aislado (C:\CauceConector), migración del coordinador del equipo, E14 existente"
     if ($Simular) { Write-Host 'SIMULACIÓN: no se ha creado ni instalado nada.'; exit 0 }
     New-Item -ItemType Directory -Force $dest, $perfil | Out-Null
@@ -79,7 +80,8 @@ if ($Modo -eq 'nueva') {
     if ($rc -ne 0) { Falla "la instalación terminó con código $rc (lo instalado queda solo dentro de $dest)" $rc }
     # lanzador con el MISMO entorno para usar esta instalación después (iniciar, detener, respaldar, …)
     $cmd = "@echo off`r`nrem Ejecuta e14.py de ESTA instalación con su propio entorno. Ejemplo: ejecutar.cmd iniciar --real`r`nsetlocal`r`n" +
-        "set `"CAUCE_E14_LAB=$lab`"`r`nset `"CAUCE_E10_RESPALDOS=$resp`"`r`nset `"USERPROFILE=$perfil`"`r`nset `"HOME=$perfil`"`r`nset `"CAUCE_E14_SIN_MIGRAR=1`"`r`nset `"CAUCE_E14_SIN_AISLAR=1`"`r`nset `"CAUCE_E10_DESPLAZAMIENTO=400`"`r`n" +
+        "set `"CAUCE_E14_LAB=$lab`"`r`nset `"CAUCE_E10_RESPALDOS=$resp`"`r`nset `"PIP_CACHE_DIR=$perfil\pip`"`r`nset `"npm_config_cache=$perfil
+pm`"`r`nset `"CAUCE_E14_SIN_MIGRAR=1`"`r`nset `"CAUCE_E14_SIN_AISLAR=1`"`r`nset `"CAUCE_E10_DESPLAZAMIENTO=400`"`r`n" +
         "python `"$clon2\scripts\e14\e14.py`" %*`r`n"
     [IO.File]::WriteAllText((Join-Path $dest 'ejecutar.cmd'), $cmd, (New-Object Text.UTF8Encoding($false)))
     Write-Host "`nInstalación nueva lista en $dest. Para usarla: $dest\ejecutar.cmd iniciar --real  ."
@@ -96,7 +98,7 @@ $estado = Get-Content -Raw -Encoding UTF8 (Join-Path $lab 'estado.json') | Conve
 $inst = $estado.resultados.instalacion.commits
 # ¿instalación hecha por una «nueva» (tiene su perfil al lado) o la original del usuario?
 $padre = Split-Path $lab -Parent; $perfilProp = Join-Path $padre 'perfil'
-$propio = Test-Path (Join-Path $perfilProp 'AppData')
+$propio = Test-Path (Join-Path $padre 'ejecutar.cmd')
 $esDelUsuario = (Ruta $lab) -eq (Ruta (Join-Path $perfilReal 'cauce-lab-e14'))
 $resp = if ($propio) { Join-Path $padre 'cauce-lab-e14-respaldos' } else { "$lab-respaldos" }
 Write-Host "ACTUALIZACIÓN de una instalación EXISTENTE a la candidata $($commit.Substring(0,7))"
