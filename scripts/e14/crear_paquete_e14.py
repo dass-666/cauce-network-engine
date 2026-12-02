@@ -38,8 +38,8 @@ set "COMMIT={commit}"
 set "RAMA={rama}"
 where git >nul 2>nul || (echo ERROR: hace falta git & exit /b 2)
 where python >nul 2>nul || (echo ERROR: hace falta Python 3.10 o superior & exit /b 2)
-git bundle verify "%~dp0{bundle}" >nul || (echo ERROR: el paquete esta danado & exit /b 2)
-if not exist "%DEST%\ne-src\.git" git clone -q "%~dp0{bundle}" "%DEST%\ne-src" || exit /b 2
+if not exist "%DEST%\ne-src\.git" git clone -q "%~dp0{bundle}" "%DEST%\ne-src" || (echo ERROR: no se pudo clonar el paquete & exit /b 2)
+git -C "%DEST%\ne-src" bundle verify "%~dp0{bundle}" >nul 2>nul || (echo ERROR: el paquete esta danado & exit /b 2)
 git -C "%DEST%\ne-src" status --short | findstr /r "." >nul && (echo ERROR: la carpeta %DEST%\ne-src tiene cambios sin guardar & exit /b 2)
 if exist "%USERPROFILE%\cauce-lab-e14\estado.json" (
   echo Deteniendo E14 y respaldando los datos antes de actualizar...
