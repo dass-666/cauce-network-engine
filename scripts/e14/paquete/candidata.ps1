@@ -51,7 +51,7 @@ function Entorno([string]$lab, [string]$resp, [string]$perfil, [bool]$aislado) {
 function E14([string]$clon, [string[]]$args2) { & python (Join-Path $clon 'scripts\e14\e14.py') @args2 | Out-Host; return $LASTEXITCODE }
 function PrepararClon([string]$clon) {
     if (-not (Test-Path (Join-Path $clon '.git'))) { GitCmd clone --quiet $bundle $clon | Out-Null }
-    if (GitCmd -C $clon status --short) { Falla "el clon $clon tiene cambios sin guardar" }
+    if (GitCmd -C $clon status --short --untracked-files=no) { Falla "el clon $clon tiene cambios sin guardar" }
     GitCmd -C $clon bundle verify $bundle | Out-Null
     GitCmd -C $clon fetch --quiet $bundle "refs/heads/$rama" | Out-Null
     GitCmd -C $clon checkout --quiet --detach $commit | Out-Null
