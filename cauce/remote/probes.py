@@ -86,17 +86,33 @@ def _open(host: str, port: int, timeout: float) -> tuple[socket.socket, dict[str
     t0 = time.perf_counter()
     infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     lat["dns"] = _ms(t0)
-    family, stype, proto, _canon, addr = infos[0]
-    s = socket.socket(family, stype, proto)
-    s.settimeout(timeout)
+    # Como socket.create_connection: se prueban las direcciones en orden (un nombre puede resolver antes a una
+    # IPv6 sin ruta que a la IPv4 que sí responde). Cada intento reparte el tiempo de espera restante.
     t1 = time.perf_counter()
-    try:
-        s.connect(addr)
-    except BaseException:
-        s.close()
-        raise
-    lat["connect"] = _ms(t1)
-    return s, lat
+    last: Optional[OSError] = None
+    for family, stype, proto, _canon, addr in infos[:4]:
+        left = timeout - (time.perf_counter() - t1)
+        if left <= 0:
+            break
+        try:
+            s = socket.socket(family, stype, proto)   # puede fallar si el equipo no tiene esa familia (IPv6)
+        except OSError as e:
+            last = e
+            continue
+        s.settimeout(left)
+        try:
+            s.connect(addr)
+        except OSError as e:
+            s.close()
+            last = e
+            continue
+        except BaseException:
+            s.close()
+            raise
+        s.settimeout(timeout)
+        lat["connect"] = _ms(t1)
+        return s, lat
+    raise last or socket.timeout("tiempo de espera agotado")
 
 
 def _classify(e: BaseException) -> tuple[str, str]:

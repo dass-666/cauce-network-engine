@@ -282,6 +282,17 @@ class AgentJobsTest(Base):
         self.assertEqual((r["ok"], r["outcome"]), (False, "connect_failed"))
         self.assertEqual([s["method"] for s in self.svc.seen], ["HEAD"])   # tcp y dns no envían datos
 
+    def test_nombre_que_resuelve_antes_a_una_direccion_sin_servicio(self):
+        import socket
+        from unittest import mock
+        port = self.svc.port
+        fake = [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", port, 0, 0)),
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+        with mock.patch("cauce.remote.probes.socket.getaddrinfo", return_value=fake):
+            r = probes.tcp_connect(f"servicio.ejemplo.mx:{port}", 3)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["link"]["remote_ip"], "127.0.0.1")
+
     def test_no_sigue_redirecciones(self):
         _, r = self.job("redirige")
         self.assertEqual(r["http"]["status"], 302)

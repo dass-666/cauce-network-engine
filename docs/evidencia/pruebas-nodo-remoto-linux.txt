@@ -12,6 +12,7 @@ test_head_tcp_dns (test_remote_node.AgentJobsTest.test_head_tcp_dns) ... ok
 test_ip_vista_por_el_propio_destino (test_remote_node.AgentJobsTest.test_ip_vista_por_el_propio_destino) ... ok
 test_la_secuencia_sobrevive_al_reinicio (test_remote_node.AgentJobsTest.test_la_secuencia_sobrevive_al_reinicio) ... ok
 test_no_sigue_redirecciones (test_remote_node.AgentJobsTest.test_no_sigue_redirecciones) ... ok
+test_nombre_que_resuelve_antes_a_una_direccion_sin_servicio (test_remote_node.AgentJobsTest.test_nombre_que_resuelve_antes_a_una_direccion_sin_servicio) ... ok
 test_peticion_repetida_no_se_ejecuta_dos_veces (test_remote_node.AgentJobsTest.test_peticion_repetida_no_se_ejecuta_dos_veces) ... ok
 test_resultados_y_auditoria (test_remote_node.AgentJobsTest.test_resultados_y_auditoria) ... ok
 test_limites_por_destino_y_por_minuto (test_remote_node.AgentLimitsTest.test_limites_por_destino_y_por_minuto) ... ok
@@ -35,6 +36,6 @@ test_certificado_no_confiable_se_rechaza (test_remote_node.TlsTest.test_certific
 test_https_con_certificado_confiable (test_remote_node.TlsTest.test_https_con_certificado_confiable) ... ok
 
 ----------------------------------------------------------------------
-Ran 35 tests in 25.501s
+Ran 36 tests in 25.486s
 
 OK

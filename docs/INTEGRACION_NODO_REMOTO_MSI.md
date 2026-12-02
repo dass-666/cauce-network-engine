@@ -7,7 +7,7 @@ Rama: `claude/nodo-remoto-tailscale` de `dass-666/cauce-network-engine`. Diseño
 ## Qué está comprobado y qué no (no lo des por hecho)
 
 - **Comprobado en simulación** (nube, Linux, dos procesos por 127.0.0.1): protocolo, autorización, lista blanca,
-  límites, archivo de resultados. 35 pruebas automatizadas.
+  límites, archivo de resultados. 36 pruebas automatizadas.
 - **Sin comprobar**: todo lo que depende de Tailscale, de Windows físico y del otro domicilio. Tu trabajo es producir
   esa evidencia. Si un paso no da el resultado esperado, **detente y anótalo**; no lo fuerces.
 
@@ -32,7 +32,7 @@ cd $env:USERPROFILE
 git clone --branch claude/nodo-remoto-tailscale --depth 1 https://github.com/dass-666/cauce-network-engine cauce-nodo-remoto
 cd cauce-nodo-remoto
 python --version                                   # 3.10 o superior (la MSI tiene 3.13)
-cd tests; python -m unittest test_remote_node; cd ..   # esperado: 35 pruebas, OK
+cd tests; python -m unittest test_remote_node; cd ..   # esperado: 36 pruebas, OK
 python -m cauce.remote simulate --out reports      # esperado: 12 líneas [OK] y «SIMULACIÓN superada»
 ```
 

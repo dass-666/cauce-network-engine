@@ -12,9 +12,9 @@ Tres niveles de evidencia, sin mezclarlos:
 ## 1. Comprobado en simulación
 
 Reproducir: `cd tests && python -m unittest test_remote_node` y `python -m cauce.remote simulate --out reports`.
-Salidas guardadas: [pruebas-nodo-remoto-linux.txt](pruebas-nodo-remoto-linux.txt) (35 pruebas, OK) y
+Salidas guardadas: [pruebas-nodo-remoto-linux.txt](pruebas-nodo-remoto-linux.txt) (36 pruebas, OK) y
 [nodo-remoto-simulacion-linux-nube.md](nodo-remoto-simulacion-linux-nube.md) (12 comprobaciones entre dos procesos).
-Suite completa del repositorio tras el cambio: 158 pruebas, OK, 5 omitidas (solo Windows).
+Suite completa del repositorio tras el cambio: 159 pruebas, OK, 5 omitidas (solo Windows).
 
 | Requisito de Ronaldo | Qué se comprobó | Prueba |
 |---|---|---|
