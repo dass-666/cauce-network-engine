@@ -1,0 +1,28 @@
+{
+  "_nota": "Combinación E13 (preparación operativa, LABORATORIO, sin fusionar). Carpeta %USERPROFILE%\\cauce-lab-e13, puertos +500. No sustituye a E11 ni E12.",
+  "network_engine": {
+    "version": "0.2.0.dev0",
+    "rama": "claude/e13-validacion-final"
+  },
+  "monitor": {
+    "repo": "dass-666/cauce-monitor-engine",
+    "commit": "1bce4fb0fce446b22fd59a14d78d982f9debc82f",
+    "rama": "claude/project-thread-91e9y6",
+    "version": "2.2.2-dev",
+    "_nota": "1ffbb47 (PR #19) + E12 (puesto Forms desde la ficha) + E13 585031: puede_lanzar() con comprobación activa y conciliación del resultado de Forms en el historial. + proxy de salida del conector (monitoreo/proxy_salida.py, fuera de la capa del conector). 1bce4fb: la sonda de puede_lanzar recibe SYSTEMROOT."
+  },
+  "forms": {
+    "repo": "dass-666/CAUCE-UNIVERSAL-CONEXION",
+    "commit": "1e573ce1f65b8e4913a7b3aafa1a74c27211f943",
+    "rama": "claude/project-thread-m2hmgq",
+    "version": "0.2.0rc2",
+    "_nota": "Forms E13 (PR #8, borrador): 3f178d7 + b12db12 (temporales y Chromium en su carpeta y borrados tras un cierre inesperado, testigo de sesión: la API no devuelve valores sin él, sin fugas entre expedientes, comprobar-cuenta, referencia de cada operación como HMAC consultable por expediente). 251cb9f: la carpeta temporal de Python queda fijada a la del proceso (al cerrar un navegador ya no apunta a una carpeta borrada); pruebas portables a Windows. Contrato sin cambios. 1b1cb53: comprobar-cuenta toma la identidad del token (GetUserNameW) y el lanzador avisa si no puede restringir CauceForms. 1e573ce: salida por el proxy autenticado de Monitor (Chromium y Python), clave fuera de registros."
+  },
+  "puertos": {
+    "monitor": 8100,
+    "forms": 8865,
+    "network_engine": 8880,
+    "servidor_laboratorio": 8870
+  },
+  "_puertos": "Base del laboratorio; E13 los desplaza +500 (Monitor 8600, Forms 9365, Network Engine 9380, portal propio 9370). RC2 usa +0, RC3 +100 y E10 +200."
+}

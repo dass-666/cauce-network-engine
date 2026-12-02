@@ -21,6 +21,10 @@ import urllib.request
 from typing import Any, Optional
 from urllib.parse import quote
 
+# Copia literal de cauce.DEFAULT_API_PORT: este archivo debe poder copiarse a otro proyecto sin el paquete.
+# Una prueba comprueba que ambos coinciden.
+DEFAULT_API_PORT = 8780
+
 
 class CauceAPIError(Exception):
     def __init__(self, status: int, code: str, message: str):
@@ -31,7 +35,7 @@ class CauceAPIError(Exception):
 class CauceClient:
     API = "/api/v1"
 
-    def __init__(self, token: str, host: str = "127.0.0.1", port: int = 8765, timeout: float = 10.0):
+    def __init__(self, token: str, host: str = "127.0.0.1", port: int = DEFAULT_API_PORT, timeout: float = 10.0):
         if host != "127.0.0.1":
             raise ValueError("El cliente solo habla con la API local en 127.0.0.1")
         self.base = f"http://{host}:{port}"
@@ -46,7 +50,7 @@ class CauceClient:
         from .secrets_store import read_secret
         d = data_dir or default_data_dir()
         info_path = os.path.join(d, "api.json")
-        port = 8765
+        port = DEFAULT_API_PORT
         if os.path.exists(info_path):
             with open(info_path, "r", encoding="utf-8") as fh:
                 port = int(json.load(fh).get("port", port))
@@ -155,12 +159,22 @@ class CauceClient:
     def shutdown(self) -> dict:
         return self._call("POST", "/shutdown", {})
 
+    # E7: marcas «revisar a mano» sin sesión activa (solo admin)
+    def pending_reviews(self) -> list[dict]:
+        return self._call("GET", "/sessions/pending")["pending"]
+
+    def resolve_session(self, session_id: str) -> dict:
+        return self._call("POST", f"/sessions/{session_id}/resolve", {})
+
+    def resolve_pending(self, pending_id: str, note: str, confirm: str) -> dict:
+        return self._call("POST", f"/sessions/pending/{pending_id}/resolve", {"note": note, "confirm": confirm})
+
 
 class CauceReadClient:
     """Cliente de SOLO LECTURA para consumidores con una credencial ``read``.
 
     No tiene métodos de administración, rutas, tareas ni ``refresh``: aunque los tuviera, el servidor
-    respondería 403. Solo llama a /ping, /status/connectivity y /status/events.
+    respondería 403. Solo llama a /ping, /status/connectivity, /status/routers y /status/events.
 
     Regla de fallo seguro de ``connectivity_or_unknown``:
     - Motor sin respuesta (apagado, tiempo agotado, JSON ilegible) o error 5xx (p. ej. 503 ``credentials_locked``):
@@ -175,7 +189,7 @@ class CauceReadClient:
 
     HALT_STATUSES = (400, 401, 403)
 
-    def __init__(self, token: str, host: str = "127.0.0.1", port: int = 8765, timeout: float = 2.0):
+    def __init__(self, token: str, host: str = "127.0.0.1", port: int = DEFAULT_API_PORT, timeout: float = 2.0):
         self._c = CauceClient(token, host, port, timeout)
         self.halted: Optional[CauceAPIError] = None
 
@@ -184,7 +198,7 @@ class CauceReadClient:
         self.halted = None
 
     @classmethod
-    def from_token_file(cls, token_path: str, port: int = 8765, **kw) -> "CauceReadClient":
+    def from_token_file(cls, token_path: str, port: int = DEFAULT_API_PORT, **kw) -> "CauceReadClient":
         """Lee el token de un archivo creado con ``cauce token create --out`` (protegido con DPAPI en Windows)."""
         from .secrets_store import read_secret
         return cls(read_secret(token_path), port=port, **kw)
@@ -195,8 +209,22 @@ class CauceReadClient:
     def connectivity(self) -> dict:
         return self._c._call("GET", "/status/connectivity")
 
+    def routers(self) -> dict:
+        return self._c._call("GET", "/status/routers")
+
     def events(self, since: int = 0, limit: int = 200) -> dict:
         return self._c._call("GET", f"/status/events?since={int(since)}&limit={int(limit)}")
+
+    def continuity(self) -> dict:
+        return self._c._call("GET", "/status/continuity")
+
+    def remote_nodes(self) -> dict:
+        """E21: nodos remotos (qué nodo ejecuta cada consulta autorizada, estado e historial). Sin IP ni credenciales."""
+        return self._c._call("GET", "/status/remote-nodes")
+
+    def sessions(self) -> dict:
+        """Estado de las sesiones de navegador registradas (``cauce.sessions/1``)."""
+        return self._c._call("GET", "/status/sessions")
 
     def connectivity_or_unknown(self) -> dict:
         if self.halted is not None:
@@ -217,3 +245,86 @@ class CauceReadClient:
     def _unknown(reason: str) -> dict:
         return {"schema": "cauce.connectivity/1", "state": "engine_unreachable", "usable": None,
                 "reason": reason, "connections": []}
+
+
+class CauceIssuerClient:
+    """E17b · Cliente del EMISOR (Monitor): emite y revoca credenciales ``session`` de corta vida para el puesto Forms
+    aislado. No tiene ningún otro método; cualquier otra ruta respondería 403."""
+
+    def __init__(self, token: str, host: str = "127.0.0.1", port: int = DEFAULT_API_PORT, timeout: float = 5.0):
+        self._c = CauceClient(token, host, port, timeout)
+
+    @classmethod
+    def from_token_file(cls, token_path: str, port: int = DEFAULT_API_PORT, **kw) -> "CauceIssuerClient":
+        from .secrets_store import read_secret
+        return cls(read_secret(token_path), port=port, **kw)
+
+    def issue(self, name: str, ttl_s: float) -> dict:
+        return self._c._call("POST", "/issued-sessions", {"name": name, "ttl_s": ttl_s})
+
+    def revoke(self, token_id: str) -> dict:
+        return self._c._call("DELETE", f"/issued-sessions/{token_id}")
+
+    def issued(self) -> list[dict]:
+        return self._c._call("GET", "/issued-sessions")["issued"]
+
+    def continuity_source(self) -> dict:
+        """E18b: IP de origen de la ruta de continuidad (solo si las consultas seguras están activas)."""
+        return self._c._call("GET", "/continuity/source")
+
+
+class CauceSessionClient:
+    """Cliente para el DUEÑO de una sesión de navegador (p. ej. Cauce Forms), con una credencial ``session``.
+
+    Solo informa estado: registrar la sesión, enviar latidos ``ok``/``error`` y cerrarla.
+    El motor rechaza cualquier dato extra (URL, cookies, contenido de páginas): no los envíes.
+    Una credencial solo puede tener UNA sesión activa; usa una credencial distinta por sesión.
+    """
+
+    # E8: 5 s (antes 2). Un latido que cambia la operación se guarda en disco ANTES de responder (para no perder
+    # «en curso» si el motor cae); en Windows ese guardado llegó a 1,4 s en CI y con carga pasó de 2 s (intermitente).
+    def __init__(self, token: str, host: str = "127.0.0.1", port: int = DEFAULT_API_PORT, timeout: float = 5.0):
+        self._c = CauceClient(token, host, port, timeout)
+        self.session_id: Optional[str] = None
+
+    @classmethod
+    def from_token_file(cls, token_path: str, port: int = DEFAULT_API_PORT, **kw) -> "CauceSessionClient":
+        from .secrets_store import read_secret
+        return cls(read_secret(token_path), port=port, **kw)
+
+    def register(self, label: str, connection_id: Optional[str] = None, heartbeat_timeout_s: float = 30.0) -> dict:
+        body = {"label": label, "authorized_by_user": True, "heartbeat_timeout_s": heartbeat_timeout_s}
+        if connection_id is not None:
+            body["connection_id"] = connection_id
+        out = self._c._call("POST", "/sessions", body)
+        self.session_id = out["id"]
+        return out
+
+    def _sid(self) -> str:
+        if not self.session_id:
+            raise RuntimeError("Primero register()")
+        return self.session_id
+
+    def heartbeat(self, ok: bool = True, error_code: Optional[str] = None, operation: Optional[str] = None,
+                  local_review: Optional[str] = None) -> dict:
+        body: dict[str, Any] = {"status": "ok" if ok else "error"}
+        if not ok:
+            body["error_code"] = error_code or "other"
+        if operation is not None:
+            body["operation"] = operation          # "idle" | "in_progress"
+        if local_review is not None:
+            body["local_review"] = local_review    # E10: "none" | "pending" (operaciones locales sin revisar)
+        return self._c._call("POST", f"/sessions/{self._sid()}/heartbeat", body)
+
+    def get(self) -> dict:
+        return self._c._call("GET", f"/sessions/{self._sid()}")
+
+    def reviews(self) -> dict:
+        """E10 S3: revisiones administrativas de las marcas de esta credencial/etiqueta. Solo informativo:
+        ``confirms_receipt`` es siempre False; nunca desbloquea ni confirma una operación local."""
+        return self._c._call("GET", f"/sessions/{self._sid()}/reviews")
+
+    def close(self) -> dict:
+        out = self._c._call("DELETE", f"/sessions/{self._sid()}")
+        self.session_id = None
+        return out

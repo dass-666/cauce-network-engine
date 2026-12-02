@@ -1,0 +1,22 @@
+{
+  "node_id": "casa2",
+  "listen": {"host": "tailscale", "port": 8790},
+  "allowed_peers": ["100.AAA.BBB.CCC"],
+  "targets": {
+    "servicio-salud": {
+      "kind": "http_get",
+      "url": "https://SU-SERVICIO-PROPIO.example/salud",
+      "note": "Sustituir por un servicio propio de Ronaldo"
+    },
+    "servicio-tcp": {"kind": "tcp_connect", "address": "SU-SERVICIO-PROPIO.example:443"},
+    "servicio-dns": {"kind": "dns_resolve", "host": "SU-SERVICIO-PROPIO.example"}
+  },
+  "egress_check": null,
+  "limits": {
+    "jobs_per_minute": 30,
+    "max_concurrent": 2,
+    "min_interval_per_target_s": 5,
+    "timeout_s": 10,
+    "block_cooldown_s": 900
+  }
+}

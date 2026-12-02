@@ -1,0 +1,41 @@
+test_credencial_creada_y_revocada_desde_otro_proceso (test_remote_node.AgentAccessTest.test_credencial_creada_y_revocada_desde_otro_proceso) ... ok
+test_cuerpo_demasiado_grande_y_json_invalido (test_remote_node.AgentAccessTest.test_cuerpo_demasiado_grande_y_json_invalido) ... ok
+test_equipo_no_autorizado (test_remote_node.AgentAccessTest.test_equipo_no_autorizado) ... ok
+test_escucha_solo_en_loopback (test_remote_node.AgentAccessTest.test_escucha_solo_en_loopback) ... ok
+test_host_y_origin (test_remote_node.AgentAccessTest.test_host_y_origin) ... ok
+test_no_es_un_proxy (test_remote_node.AgentAccessTest.test_no_es_un_proxy) ... ok
+test_sin_credencial_o_con_credencial_falsa (test_remote_node.AgentAccessTest.test_sin_credencial_o_con_credencial_falsa) ... ok
+test_403_y_429_detienen_el_destino (test_remote_node.AgentJobsTest.test_403_y_429_detienen_el_destino) ... ok
+test_cuerpo_acotado_solo_si_el_nodo_lo_permite (test_remote_node.AgentJobsTest.test_cuerpo_acotado_solo_si_el_nodo_lo_permite) ... ok
+test_get_solo_lectura_con_evidencia (test_remote_node.AgentJobsTest.test_get_solo_lectura_con_evidencia) ... ok
+test_head_tcp_dns (test_remote_node.AgentJobsTest.test_head_tcp_dns) ... ok
+test_ip_vista_por_el_propio_destino (test_remote_node.AgentJobsTest.test_ip_vista_por_el_propio_destino) ... ok
+test_la_secuencia_sobrevive_al_reinicio (test_remote_node.AgentJobsTest.test_la_secuencia_sobrevive_al_reinicio) ... ok
+test_no_sigue_redirecciones (test_remote_node.AgentJobsTest.test_no_sigue_redirecciones) ... ok
+test_nombre_que_resuelve_antes_a_una_direccion_sin_servicio (test_remote_node.AgentJobsTest.test_nombre_que_resuelve_antes_a_una_direccion_sin_servicio) ... ok
+test_peticion_repetida_no_se_ejecuta_dos_veces (test_remote_node.AgentJobsTest.test_peticion_repetida_no_se_ejecuta_dos_veces) ... ok
+test_resultados_y_auditoria (test_remote_node.AgentJobsTest.test_resultados_y_auditoria) ... ok
+test_limites_por_destino_y_por_minuto (test_remote_node.AgentLimitsTest.test_limites_por_destino_y_por_minuto) ... ok
+ok
+test_credenciales_por_linea_de_ordenes (test_remote_node.CliTest.test_credenciales_por_linea_de_ordenes) ... ok
+test_simulacion_con_dos_procesos (test_remote_node.CliTest.test_simulacion_con_dos_procesos) ... ok
+test_barrido_sin_conmutacion (test_remote_node.CoordinatorTest.test_barrido_sin_conmutacion) ... ok
+test_coordina_y_recibe_resultados (test_remote_node.CoordinatorTest.test_coordina_y_recibe_resultados) ... ok
+test_estados_offline_mismatch_y_sin_permiso (test_remote_node.CoordinatorTest.test_estados_offline_mismatch_y_sin_permiso) ... ok
+test_la_credencial_no_queda_en_el_registro (test_remote_node.CoordinatorTest.test_la_credencial_no_queda_en_el_registro) ... ok
+test_no_habla_con_otro_servicio (test_remote_node.CoordinatorTest.test_no_habla_con_otro_servicio) ... ok
+test_solo_direcciones_de_tailscale_o_loopback (test_remote_node.CoordinatorTest.test_solo_direcciones_de_tailscale_o_loopback) ... ok
+test_respuesta_sin_ip_no_se_da_por_verificada (test_remote_node.EgressBrokenTest.test_respuesta_sin_ip_no_se_da_por_verificada) ... ok
+test_ip_de_salida_del_servidor_propio (test_remote_node.EgressCheckTest.test_ip_de_salida_del_servidor_propio) ... ok
+test_ip_local_distinta_no_se_da_por_verificada (test_remote_node.EgressCheckTest.test_ip_local_distinta_no_se_da_por_verificada) ... ok
+test_configuracion_rechaza_lo_peligroso (test_remote_node.ListenAddressTest.test_configuracion_rechaza_lo_peligroso) ... ok
+test_nunca_todas_las_interfaces_ni_red_local (test_remote_node.ListenAddressTest.test_nunca_todas_las_interfaces_ni_red_local) ... ok
+test_tailscale_exige_confirmacion_del_cliente (test_remote_node.ListenAddressTest.test_tailscale_exige_confirmacion_del_cliente) ... ok
+test_tailscale_valido (test_remote_node.ListenAddressTest.test_tailscale_valido) ... ok
+test_certificado_no_confiable_se_rechaza (test_remote_node.TlsTest.test_certificado_no_confiable_se_rechaza) ... ok
+test_https_con_certificado_confiable (test_remote_node.TlsTest.test_https_con_certificado_confiable) ... ok
+
+----------------------------------------------------------------------
+Ran 36 tests in 25.486s
+
+OK

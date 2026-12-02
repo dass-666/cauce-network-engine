@@ -1,0 +1,28 @@
+{
+  "_nota": "Combinación E11 (congelación y validación integral, LABORATORIO, sin fusionar, sin prueba física): Network Engine = la carpeta desde la que se ejecuta (rama claude/e11-validacion-final, producto cauce/ idéntico a 4f223a7 de la rama claude/e10-forms-nativo, PR #16); Monitor y Forms en estos commits exactos (Forms b9488d4 desde el cierre funcional). No sustituye a RC2, RC3 ni E10 (cada una tiene su carpeta y sus puertos).",
+  "network_engine": {
+    "version": "0.2.0.dev0",
+    "rama": "claude/e11-validacion-final"
+  },
+  "monitor": {
+    "repo": "dass-666/cauce-monitor-engine",
+    "commit": "1ffbb47cad6c0a157f1432264b9996cf9d2690c0",
+    "rama": "claude/project-thread-nd92gq",
+    "version": "2.2.2-dev",
+    "_nota": "PR #19 (borrador). 1ffbb47 = producto 14bfaac (RC3 7b92446 + S5) + solo la corrección de la prueba scripts/resistencia_v20.py."
+  },
+  "forms": {
+    "repo": "dass-666/CAUCE-UNIVERSAL-CONEXION",
+    "commit": "4b1bf7e6f5c150bbdafdd821f113ba14f6906345",
+    "rama": "claude/project-thread-m2hmgq",
+    "version": "0.2.0rc2",
+    "_nota": "Forms definitivo (PR #8, borrador): b9488d4 (A8 e identidad entre modalidades) + 4b1bf7e (el tecleo comprueba el foco antes de cada tecla; si se pierde reescribe una vez y si no, avisa). Contrato con Monitor y NE sin cambios."
+  },
+  "puertos": {
+    "monitor": 8100,
+    "forms": 8865,
+    "network_engine": 8880,
+    "servidor_laboratorio": 8870
+  },
+  "_puertos": "Base del laboratorio; E11 los desplaza +300 (Monitor 8400, Forms 9165, Network Engine 9180, portal propio 9170). RC2 usa +0, RC3 +100 y E10 +200."
+}

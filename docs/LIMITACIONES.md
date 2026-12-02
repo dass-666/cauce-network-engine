@@ -30,7 +30,18 @@ simulador · **Sin verificar** = implementado pero nunca ejecutado en el entorno
 | Salida de consola con acentos/símbolos | Verificado en Windows (CI) | La CI encontró un fallo con cp1252, que ya está corregido |
 | Acentos en nombres de adaptador («Conexión») | Verificado en Windows (CI, `powershell.exe` real) | El MSI mostró «Conexi¢n» (cp850 leído como cp1252). Corregido con salida Base64/UTF‑8; `PowerShellEncodingTest`. Falta verlo en el MSI tras reinstalar |
 | Selección de interfaz en Windows por IP de origen | **Sin verificar con dos salidas reales** | Depende del modelo *strong host* de Windows (ver abajo) |
+| Seguimiento de 2 sesiones de navegador (estado, aislamiento, estabilidad) | **Simulado** (rama `feat/sesiones-navegador`) | `tests/test_sessions.py`, `python -m cauce scenario-sessions`. Sin navegador real, sin Monitor/Forms reales, sin Windows físico. Ver [SESIONES_NAVEGADOR.md](SESIONES_NAVEGADOR.md) §6 |
 | Independencia real de dos ISP y conmutación física | **Pendiente (expresamente)** | El MSI solo tiene un gateway utilizable. Requiere hardware: `docs/HARDWARE.md` |
+
+## Cambios de 0.2.0 (rama `claude/consolidacion-integracion`)
+
+| Componente | Estado | Evidencia |
+|---|---|---|
+| Rotación apagada con el motor real | Verificado (unitario y API) | `tests/test_consolidation.py::RotationOutsideLabTest` |
+| Puerto 8780 y `CAUCE_NE_PORT` | Verificado (unitario) | `PortTest` |
+| Observación de routers MikroTik/OpenWrt | **Simulado** (sin hardware ni capturas reales) | `tests/test_routers.py`, [ROUTERS.md](ROUTERS.md) |
+| Guion de validación física `cauce fieldcheck` | **Simulado** en CI; página de sesión probada con Chromium real en loopback | `tests/test_fieldcheck.py`, [VALIDACION_FISICA_WINDOWS.md](VALIDACION_FISICA_WINDOWS.md) |
+| Conmutación con dos proveedores reales | **Sigue pendiente** | requiere el paquete de validación física |
 
 ## Limitaciones de diseño conocidas
 
@@ -50,7 +61,7 @@ simulador · **Sin verificar** = implementado pero nunca ejecutado en el entorno
    compartir infraestructura aguas arriba; no es detectable desde el equipo.
 7. **Rotación** solo reasigna leases entre pasos, nunca a mitad de una petición. Mínimo 10 s y máximo
    60 cambios/hora, no configurables por debajo.
-8. **Estado en memoria.** Tareas y leases no sobreviven a un reinicio del motor (la auditoría sí).
+8. **Estado en memoria.** Leases no sobreviven a un reinicio del motor (la auditoría sí). E17: las tareas a medias sí quedan anotadas (`diario_tareas.json`) y aparecen como interrumpidas, sin relanzarse; ver [GESTION_CONEXIONES.md](GESTION_CONEXIONES.md).
 9. **Un solo usuario de Windows.** El token protege frente a otros usuarios locales del mismo equipo; el
    panel lleva el token en la URL (queda en el historial del navegador local).
 10. **Destinos de diagnóstico por defecto** (`1.1.1.1:443`, `9.9.9.9:443`): solo se abre y cierra una

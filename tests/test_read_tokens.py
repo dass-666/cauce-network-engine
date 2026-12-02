@@ -190,10 +190,19 @@ class ReducedViewTest(Base):
     def test_field_whitelist_is_exact(self):
         v = self.read.connectivity()
         self.assertEqual(set(v), {"schema", "api", "engine", "generated_at", "last_seq", "state", "usable",
-                                  "reason", "counts", "connections"})
+                                  "reason", "counts", "connections", "evidence", "recovery"})  # E17b: + recovery
+        # E5: evidencia global solo con categorías y recuentos
+        self.assertEqual(set(v["evidence"]), {"provider_independence", "service_availability", "session_continuity"})
+        self.assertTrue(all(isinstance(x, int) for x in v["evidence"]["session_continuity"].values()))
         for c in v["connections"]:
+            # 0.2.0: + frescura de la medición (números y booleanos, sin IP, MAC ni errores en texto)
             self.assertEqual(set(c), {"id", "kind", "link", "available", "measured", "health",
-                                      "availability_pct", "avg_latency_ms"})
+                                      "availability_pct", "avg_latency_ms",
+                                      "last_probe_age_s", "stale", "recovering", "next_probe_in_s", "status", "evidence"})
+            self.assertEqual(set(c["evidence"]), {"detected", "link_active", "connectivity_verified", "virtual_or_vpn",
+                                                  "egress", "provider_independence"})
+            self.assertIsInstance(c["stale"], bool)
+            self.assertIsInstance(c["recovering"], bool)
         for ev in self.read.events(0)["events"]:
             self.assertLessEqual(set(ev), {"seq", "ts", "kind", "connection_id", "old", "new"})
 
@@ -383,7 +392,10 @@ if __name__ == "__main__":
 class RevisionPr45Test(Base):
     """Cierre de la revisión de las PR #4 y #5: cobertura exhaustiva, almacenamiento y secretos."""
 
-    READ_ROUTES = {("GET", "/api/v1/status/connectivity"), ("GET", "/api/v1/status/events")}
+    # Ampliado a propósito: /status/routers (0.2.0, observación de routers) y /status/sessions (sesiones de navegador)
+    READ_ROUTES = {("GET", "/api/v1/status/connectivity"), ("GET", "/api/v1/status/events"),
+                   ("GET", "/api/v1/status/routers"), ("GET", "/api/v1/status/sessions"),
+                   ("GET", "/api/v1/status/continuity"), ("GET", "/api/v1/status/remote-nodes")}                 # E18b: sin IP ni MAC
 
     def test_every_registered_route_is_denied_to_read_unless_whitelisted(self):
         """Recorre las rutas REALES del servidor (no una lista a mano): una ruta nueva sin declarar queda como admin."""
@@ -393,7 +405,7 @@ class RevisionPr45Test(Base):
             raw = pat.pattern[1:-1]
             def fill(m):
                 body = m.group(1)
-                return next(c for c in ("sim-a", "00000000", "ls_abc", "tk_abc", "activate", "r", "1")
+                return next(c for c in ("sim-a", "00000000", "ls_abc", "tk_abc", "bs_0123456789ab", "pm_0123456789ab", "activate", "r", "1")
                             if re.fullmatch(body, c))
             path = re.sub(r"\(\?P<\w+>((?:[^()]|\([^()]*\))*)\)", fill, raw)
             if not pat.match(path):

@@ -7,6 +7,9 @@
 
 ## 0. Regla de oro
 
+> Rama `feat/sesiones-navegador`: se añade `GET /api/v1/status/sessions` (estado de las sesiones de navegador). Contrato en
+> [SESIONES_NAVEGADOR.md](SESIONES_NAVEGADOR.md) §4. Lo demás de esta guía no cambia.
+
 Monitor **solo** puede usar `GET /api/v1/status/connectivity` y `GET /api/v1/status/events`, con una credencial `read` propia.
 No usar nunca el token de administración (`api.token`), ni `/connections`, `/events`, `/diagnostics`, `/routes`, etc. (devuelven 403 y contienen MAC/IP).
 La pregunta que responde esta vista es: *«¿tiene este equipo alguna conexión utilizable según Network Engine?»*. No sirve para
@@ -22,7 +25,7 @@ python -m cauce token revoke <id>                                   # efecto inm
 
 - El archivo `monitor.token` queda protegido con DPAPI **del usuario de Windows que lo creó**: Monitor debe correr con ese usuario.
 - Monitor guarda **solo la ruta** del archivo en su configuración (nunca el texto del token, nunca `api.token`).
-- Puerto: `8765` por defecto (si el motor usa otro, está en `api.json` del directorio de datos). Solo `127.0.0.1`.
+- Puerto: `8780` por defecto desde 0.2.0 (antes 8765; variable `CAUCE_NE_PORT`) (si el motor usa otro, está en `api.json` del directorio de datos). Solo `127.0.0.1`.
 - Se envía como `Authorization: Bearer <token>`. El cliente `CauceReadClient.from_token_file(ruta, port=...)` lo hace por ti.
 
 ## 2. Esquemas reales (salida del simulador)

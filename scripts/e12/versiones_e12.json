@@ -1,0 +1,28 @@
+{
+  "_nota": "Combinación E12 (congelación y validación integral, LABORATORIO, sin fusionar, sin prueba física): Network Engine = la carpeta desde la que se ejecuta (rama claude/e12-validacion-final, producto cauce/ idéntico a 4f223a7 de la rama claude/e10-forms-nativo, PR #16); Monitor y Forms en estos commits exactos (Forms b9488d4 desde el cierre funcional). No sustituye a RC2, RC3 ni E10 (cada una tiene su carpeta y sus puertos).",
+  "network_engine": {
+    "version": "0.2.0.dev0",
+    "rama": "claude/e12-validacion-final"
+  },
+  "monitor": {
+    "repo": "dass-666/cauce-monitor-engine",
+    "commit": "3effcd09647cace49ae14a4bc51e5c9c721f555e",
+    "rama": "claude/project-thread-91e9y6",
+    "version": "2.2.2-dev",
+    "_nota": "1ffbb47 (PR #19) + fa69a4b: preparar un expediente en el puesto Forms del laboratorio desde su ficha, sin archivos JSON (solo laboratorio, puesto local, consentimiento vigente, solo los datos del perfil)."
+  },
+  "forms": {
+    "repo": "dass-666/CAUCE-UNIVERSAL-CONEXION",
+    "commit": "3f178d7c021f33b995e5aee574e394547d4b920a",
+    "rama": "claude/project-thread-m2hmgq",
+    "version": "0.2.0rc2",
+    "_nota": "Forms E12 (PR #8, borrador): c3a1acd (perfiles en la interfaz, modalidades, etapas) + dae966f (aprobación con huella de todas las correspondencias, sin ids repetidos, reintentos por foco en el informe) + 3f178d7 (la lista de perfiles se carga al abrir la página). Contrato con Monitor y NE sin cambios."
+  },
+  "puertos": {
+    "monitor": 8100,
+    "forms": 8865,
+    "network_engine": 8880,
+    "servidor_laboratorio": 8870
+  },
+  "_puertos": "Base del laboratorio; E12 los desplaza +400 (Monitor 8500, Forms 9265, Network Engine 9280, portal propio 9270). RC2 usa +0, RC3 +100 y E10 +200."
+}

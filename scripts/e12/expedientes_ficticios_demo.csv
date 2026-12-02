@@ -1,0 +1,11 @@
+expediente;nombre;correo;telefono;tipo
+EXP-11001;Persona Ficticia Demo 1;demo1@example.test;55 3000 0001;cambio
+EXP-11002;Persona Ficticia Demo 2;demo2@example.test;55 3000 0002;baja
+EXP-11003;Persona Ficticia Demo 3;demo3@example.test;55 3000 0003;alta
+EXP-11004;Persona Ficticia Demo 4;demo4@example.test;55 3000 0004;cambio
+EXP-11005;Persona Ficticia Demo 5;demo5@example.test;55 3000 0005;baja
+EXP-11006;Persona Ficticia Demo 6;demo6@example.test;55 3000 0006;alta
+EXP-11007;Persona Ficticia Demo 7;demo7@example.test;55 3000 0007;cambio
+EXP-11008;Persona Ficticia Demo 8;demo8@example.test;55 3000 0008;baja
+EXP-11009;Persona Ficticia Demo 9;demo9@example.test;55 3000 0009;alta
+EXP-11010;Persona Ficticia Demo 10;demo10@example.test;55 3000 0010;cambio
