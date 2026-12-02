@@ -23,7 +23,7 @@ $Paquete = $PSScriptRoot
 function Falla([string]$m, [int]$c = 2) { Write-Host "ERROR: $m"; exit $c }
 function Ruta([string]$p) { [IO.Path]::GetFullPath($p).TrimEnd('\') }
 function Dentro([string]$a, [string]$b) { $a = (Ruta $a).ToLower(); $b = (Ruta $b).ToLower(); $a -eq $b -or $a.StartsWith($b + '\') }
-function Git { param([Parameter(ValueFromRemainingArguments)]$a) $ErrorActionPreference = 'Continue'; $ErrorActionPreference = 'Continue'; $o = & git @a 2>&1; if ($LASTEXITCODE -ne 0) { Falla "git $($a -join ' '): $o" }; ($o | Out-String).Trim() }
+function GitCmd { param([Parameter(ValueFromRemainingArguments)]$a) $ErrorActionPreference = 'Continue'; $ErrorActionPreference = 'Continue'; $o = & git @a 2>&1; if ($LASTEXITCODE -ne 0) { Falla "git $($a -join ' '): $o" }; ($o | Out-String).Trim() }
 
 $man = Get-Content -Raw -Encoding UTF8 (Join-Path $Paquete 'manifiesto.json') | ConvertFrom-Json
 $commit = $man.network_engine.commit; $rama = $man.network_engine.rama
@@ -49,12 +49,12 @@ function Entorno([string]$lab, [string]$resp, [string]$perfil, [bool]$aislado) {
 }
 function E14([string]$clon, [string[]]$args2) { & python (Join-Path $clon 'scripts\e14\e14.py') @args2 | Out-Host; return $LASTEXITCODE }
 function PrepararClon([string]$clon) {
-    if (-not (Test-Path (Join-Path $clon '.git'))) { Git clone --quiet $bundle $clon | Out-Null }
-    if (Git -C $clon status --short) { Falla "el clon $clon tiene cambios sin guardar" }
-    Git -C $clon bundle verify $bundle | Out-Null
-    Git -C $clon fetch --quiet $bundle "refs/heads/$rama" | Out-Null
-    Git -C $clon checkout --quiet --detach $commit | Out-Null
-    if ((Git -C $clon rev-parse HEAD) -ne $commit) { Falla 'el clon no quedó en el commit del manifiesto' }
+    if (-not (Test-Path (Join-Path $clon '.git'))) { GitCmd clone --quiet $bundle $clon | Out-Null }
+    if (GitCmd -C $clon status --short) { Falla "el clon $clon tiene cambios sin guardar" }
+    GitCmd -C $clon bundle verify $bundle | Out-Null
+    GitCmd -C $clon fetch --quiet $bundle "refs/heads/$rama" | Out-Null
+    GitCmd -C $clon checkout --quiet --detach $commit | Out-Null
+    if ((GitCmd -C $clon rev-parse HEAD) -ne $commit) { Falla 'el clon no quedó en el commit del manifiesto' }
 }
 
 if ($Modo -eq 'nueva') {
