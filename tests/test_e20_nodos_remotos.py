@@ -103,6 +103,26 @@ def _orden(d, op, nid, **kw):
     return NR.submit_order(d, op, nid, "prueba", **kw)
 
 
+def _caida(pub, co, clk, nid="casa2", fallos=NP.OFFLINE_AFTER):
+    """Desconexión REAL: el nodo deja de responder en ``fallos`` comprobaciones seguidas (la 1.ª al ritmo normal y las
+    siguientes a RECHECK_S, que es cuando el publicador vuelve a mirar)."""
+    co.online[nid] = False
+    clk.t += NP.CHECK_S + 10
+    pub.tick()
+    for _ in range(fallos - 1):
+        clk.t += NP.RECHECK_S
+        pub.tick()
+
+
+def _vuelta(pub, co, clk, nid="casa2", ok=NP.RECOVER_OK):
+    co.online[nid] = True
+    clk.t += NP.CHECK_S                 # desconectado: se sigue mirando al ritmo normal
+    pub.tick()
+    for _ in range(ok - 1):             # «recuperando»: se confirma antes
+        clk.t += NP.RECHECK_S
+        pub.tick()
+
+
 class ConstantesTest(unittest.TestCase):
     def test_el_publicador_y_el_motor_comparten_nombres(self):
         self.assertEqual((NP.STATUS_FILE, NP.ORDERS_DIR, NP.PID_FILE, NP.ORDER_TTL_S),
@@ -196,18 +216,15 @@ class PublicadorTest(unittest.TestCase):
         _orden(d, "queries", "casa2", queries="start", interval_s=60)
         pub.tick()
         n_runs = len(co.runs)
-        co.online["casa2"] = False
-        clk.t += 40
-        pub.tick()
-        self.assertEqual(NR.view(d, clk())["nodes"][0]["state"], "offline")
+        _caida(pub, co, clk)
+        n0 = NR.view(d, clk())["nodes"][0]
+        self.assertEqual((n0["state"], n0["availability"]["display"]), ("offline", "desconectado"))
         clk.t += 120
         pub.tick()
         self.assertEqual(len(co.runs), n_runs)                                      # sin nodo no se consulta
-        co.online["casa2"] = True
-        clk.t += 40
-        pub.tick()
+        _vuelta(pub, co, clk)
         kinds = [e["kind"] for e in NR.view(d, clk())["events"]]
-        self.assertEqual(kinds[:2], ["recuperado", "desconexion"])
+        self.assertEqual(kinds[:3], ["recuperado", "desconexion", "fallo_puntual"])
         self.assertTrue(NR.view(d, clk())["nodes"][0]["queries"]["active"])        # las consultas siguen activas
         self.assertLessEqual(len(co.runs), n_runs + 1)                              # sin ponerse al día
 
@@ -346,9 +363,7 @@ class HistorialTest(unittest.TestCase):
     def test_tras_reiniciar_las_consultas_siguen_pausadas_y_no_se_repiten_eventos(self):
         pub, co, clk, d = _pub()
         self._consultas(pub, d, co, clk)
-        co.online["casa2"] = False
-        clk.t += 40
-        pub.tick()
+        _caida(pub, co, clk)
         n_ev = len(NR.view(d, clk())["events"])
         pub2 = NP.Publicador(co, d, clock=clk, read_secret=pub._read_secret)
         pub2.tick()
@@ -373,12 +388,8 @@ class VistaReadTest(unittest.TestCase):
         _orden(d, "register", "casa2", url="http://100.100.2.3:8790", token=TOKEN, name="Casa")
         _orden(d, "queries", "casa2", queries="start", interval_s=60)
         pub.tick()
-        co.online["casa2"] = False
-        clk.t += 40
-        pub.tick()
-        co.online["casa2"] = True
-        clk.t += 40
-        pub.tick()
+        _caida(pub, co, clk)
+        _vuelta(pub, co, clk)
         co.outcome["casa2"] = "blocked_by_target"
         _orden(d, "queries", "casa2", queries="start", interval_s=60)
         clk.t += 70

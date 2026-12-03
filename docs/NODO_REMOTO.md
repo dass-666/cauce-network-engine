@@ -71,7 +71,8 @@ Cada resultado incluye un bloque `link`:
 | Campo | De dónde sale | Qué demuestra |
 |---|---|---|
 | `local_ip` | `getsockname()` del socket que hizo la consulta | Con qué IP local salió de verdad el tráfico. |
-| `interface` | Detección de interfaces del motor, buscando quién posee `local_ip` | Nombre y tipo del adaptador (Wi-Fi, Ethernet…) y su puerta de enlace. |
+| `interface` | Última medición de adaptadores (caché, ver abajo), buscando quién posee `local_ip` | Nombre y tipo del adaptador (Wi-Fi, Ethernet…) y su puerta de enlace **según esa medición**. |
+| `interfaces_measured_at`, `interfaces_age_s`, `interfaces_state` | Caché de adaptadores | Hora y edad de la medición usada para `interface`, y su estado (`fresh`, `stale`, `expired`, `pending`). Si no es `fresh`, `interfaces_note` lo explica. |
 | `remote_ip`, `remote_port` | `getpeername()` | A qué IP se conectó tras resolver el nombre. |
 | `via_tailscale` | `local_ip` dentro de 100.64.0.0/10 | **Aviso**: la consulta salió por Tailscale y no por la conexión del domicilio (p. ej. nodo de salida activado). |
 | `egress_ip`, `egress_source` | Servidor **propio**: cabecera `X-Cauce-Observed-Ip` del destino, o `egress_check.url` | La IP con la que ese servidor vio llegar la conexión. |
@@ -85,6 +86,32 @@ interfaz: que el tráfico salió por el adaptador del domicilio, no con qué IP 
 
 Contrato del servidor propio de comprobación (cualquiera de las tres formas): cabecera `X-Cauce-Observed-Ip`, cuerpo
 JSON `{"ip": "…"}` o la IP en texto plano. Se consulta como mucho una vez cada 60 s.
+
+### Medición de adaptadores (caché en segundo plano)
+
+En Windows, detectar los adaptadores lanza PowerShell (`Get-NetAdapter`, `Get-NetIPAddress`, `Get-NetRoute`,
+`Get-NetIPInterface`) y tarda 2–3 s, más con el equipo cargado. Hasta ahora se medía dentro de la petición que
+encontraba la caché vencida (cada 60 s): `/info` y las consultas tardaban esos segundos y la MSI lo veía como una caída.
+
+Ahora un hilo del agente mide al arrancar y luego cada 60 s, y **ninguna petición espera a PowerShell**. Cada respuesta
+dice de cuándo es la medición:
+
+| Estado | Edad de la medición | Qué se entrega |
+|---|---|---|
+| `pending` | aún no hay ninguna (recién arrancado) | lista vacía; `interface: null` |
+| `fresh` | ≤ 90 s (60 s + 30 s de margen) | la lista |
+| `stale` | 90–300 s (la renovación se retrasó o falló) | la lista, marcada como antigua, con `interfaces_note` |
+| `expired` | > 300 s | **nada**: lista vacía e `interface: null`; no se atribuye un adaptador con datos tan viejos |
+
+`GET /info` añade `interfaces_meta`: `state`, `measured_at` (hora Unix), `age_s`, `ttl_s`, `stale_after_s`, `max_age_s`,
+`refresh_ms` (lo que tardó la última medición), `refreshing`, `consecutive_failures` y `last_error`. Si una renovación
+falla se conserva la última buena con su hora real: nunca se presenta como nueva. `last_error` lleva **solo el tipo**
+de error (p. ej. `RuntimeError`): el texto de PowerShell puede incluir rutas o nombres del equipo, así que el detalle
+va únicamente a `node-audit.jsonl` del nodo (`node.interfaces_failed`, una vez por racha de fallos).
+
+El servidor empieza a atender ANTES de la primera medición (responde `pending` hasta que llegue). Al parar el agente,
+`node.stopped` anota `interfaces_thread_stopped`: `false` si una detección seguía colgada en PowerShell (el hilo no
+bloquea el cierre y su resultado tardío no se publica). Medición de rendimiento reproducible: `python scripts/bench_nodo_info.py`.
 
 ## Límites y respeto al destino
 
@@ -101,7 +128,7 @@ JSON `{"ip": "…"}` o la IP en texto plano. Se consulta como mucho una vez cada
 | Método y ruta | Credencial | Devuelve |
 |---|---|---|
 | `GET /ping` | no (sí IP autorizada) | `{ok, service, api}` |
-| `GET /info` | `read` | identidad, destinos, límites, interfaces, pausas activas |
+| `GET /info` | `read` | identidad, destinos, límites, interfaces (con `interfaces_meta`: hora, edad y estado de la medición), pausas activas |
 | `POST /jobs` | `read` | resultado de una consulta de la lista blanca |
 | `GET /results?since=N&limit=M` | `read` | resultados guardados (últimos 500 en memoria; todos en `results.jsonl`) |
 
@@ -139,3 +166,34 @@ propia lista blanca. `check` y `sweep` recorren todos. Para añadir otro domicil
    127.0.0.1 en la simulación). La IP local sí se informa siempre.
 6. **Sin arranque automático ni servicio de Windows.**
 7. **IPv6 de Tailscale no admitida** para escuchar (solo la IPv4 100.x).
+
+## Disponibilidad de un nodo (E22): un fallo no es una desconexión
+
+El 03-12-2026 la MSI vio 10 «Desconexión» del nodo de prueba que en realidad eran cortes de 1,6–6,1 s del Wi‑Fi de la
+propia MSI: el publicador convertía UNA comprobación fallida (timeout de 10 s) en «Desconexión». Ahora
+`scripts/e14/nodos_remotos_publicador.py` clasifica cada comprobación (`clasificar`, función pura y probada):
+
+| Disponibilidad | Cuándo | Evento | ¿Consultas? |
+|---|---|---|---|
+| `disponible` | responde | — | sí |
+| `degradado` | 1 o 2 fallos de conectividad seguidos, o ≥ 2 fallos entre las últimas 20 comprobaciones | `fallo_puntual` (uno por racha) | solo si la última respondió |
+| `desconectado` | 3 fallos de conectividad seguidos | `desconexion` (una vez) | no |
+| `recuperando` | tras una desconexión, 1 respuesta correcta | — | no (falta confirmar) |
+| `recuperado` | tras una desconexión, 2 respuestas correctas seguidas; se muestra 10 min | `recuperado` (una vez) | sí |
+| `rechazado` | responde, pero credencial rechazada, identidad distinta o bloqueo | `cambio` | no |
+| `desconocido` | sin comprobaciones todavía | — | no |
+
+- Tras un fallo (o durante «recuperando») se vuelve a comprobar a los **10 s** en lugar de a los 30 s: una caída real se
+  declara unos 50 s después del primer fallo, y un corte de 2–6 s queda en «fallo puntual».
+- **Ningún fallo se oculta**: cada comprobación fallida y cada cambio de disponibilidad se escribe en
+  `nodos_remotos_disponibilidad.jsonl` (datos de Network Engine) con `code`, `call` (`/ping` o `/info`), `phase`
+  (`connect` = al conectar; `read` = esperando la respuesta) y `after_ms`. `health.jsonl` del coordinador guarda lo mismo.
+- Una **restricción del servicio** consultado (429, `blocked_by_target`, enfriamiento) pausa las consultas de ese nodo y
+  no cambia su disponibilidad ni pasa la consulta a otro nodo.
+- La disponibilidad se guarda en `nodos_remotos_config.json`: reiniciar el publicador no repite eventos. Con una
+  configuración anterior (solo `last_state`), un nodo `offline` se trata como desconectado y su vuelta se confirma.
+- Compatibilidad: `status_view` (esquema `cauce.remote-nodes/1`, sin cambiar) añade `availability` y `adapters` (estado
+  y edad de la medición de adaptadores del nodo, sin nombres ni IP). Con un publicador anterior, `availability.display`
+  sale `sin_confirmar` para un fallo (nunca «desconectado»); con un agente anterior, `adapters.state` es `no_informado`.
+  Monitor (pantalla «Jornada») y «Conexiones» muestran ambos y, sin esos campos, el estado de siempre.
+
