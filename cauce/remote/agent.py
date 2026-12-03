@@ -33,12 +33,15 @@ from ..audit import AuditLog
 from ..tokens import SCOPE_READ, AccessLog, Principal, TokenError, TokenStore
 from . import NODE_API, NODE_PREFIX, SERVICE
 from . import probes
+from .ifcache import FRESH, InterfaceCache
 from .netcheck import detect_tailscale_ip, resolve_listen_host
 
 MAX_BODY = 4096
 MAX_RESULTS_MEMORY = 500
 EGRESS_TTL_S = 60.0
-INTERFACES_TTL_S = 60.0
+INTERFACES_TTL_S = 60.0          # cada cuánto se vuelve a medir la lista de adaptadores (en segundo plano)
+INTERFACES_MAX_AGE_S = 300.0     # más antigua que esto, la medición no se usa ni se muestra
+INTERFACES_FIRST_WAIT_S = 10.0   # al arrancar, espera como mucho esto a la primera medición antes de atender
 _REQ_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 JOB_FIELDS = {"target", "request_id"}
 
@@ -94,9 +97,10 @@ class NodeAgent:
         self._cooldown: dict[str, float] = {}
         self._slots = threading.BoundedSemaphore(int(self.limits["max_concurrent"]))
         self._egress_cache: Optional[dict[str, Any]] = None
-        self._ifaces_fn = interfaces
-        self._ifaces_cache: tuple[float, list[dict[str, Any]]] = (0.0, [])
-        self._ifaces_lock = threading.Lock()
+        # La detección de adaptadores (PowerShell en Windows) tarda segundos: la hace un hilo aparte y las peticiones
+        # solo leen la última medición, con su hora y su edad. Ver ifcache.py.
+        self._ifaces: Optional[InterfaceCache] = (
+            InterfaceCache(interfaces, INTERFACES_TTL_S, INTERFACES_MAX_AGE_S) if interfaces else None)
         self.started = time.time()
         agent = self
 
@@ -153,18 +157,34 @@ class NodeAgent:
 
     # --- interfaces y salida --------------------------------------------
     def interfaces(self) -> list[dict[str, Any]]:
-        if not self._ifaces_fn:
-            return []
-        with self._ifaces_lock:
-            ts, cached = self._ifaces_cache
-            if time.monotonic() - ts < INTERFACES_TTL_S and ts:
-                return cached
-            try:
-                cached = self._ifaces_fn()
-            except Exception:
-                cached = []
-            self._ifaces_cache = (time.monotonic(), cached)
-            return cached
+        """Última lista utilizable de adaptadores. Nunca espera a la detección (vacía si no hay o está caducada)."""
+        return self._ifaces.interfaces() if self._ifaces else []
+
+    def _iface_snapshot(self) -> dict[str, Any]:
+        if not self._ifaces:
+            return {"state": "disabled", "measured_at": None, "age_s": None, "interfaces": []}
+        return self._ifaces.snapshot()
+
+    def interfaces_meta(self, snap: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        """Estado de la medición de adaptadores: hora, edad, estado (pending/fresh/stale/expired) y último error."""
+        meta = dict(snap if snap is not None else self._iface_snapshot())
+        meta.pop("interfaces", None)
+        return meta
+
+    def _annotate_link(self, link: dict[str, Any], snap: dict[str, Any]) -> None:
+        """Deja en la evidencia de enlace de qué medición de adaptadores sale el campo ``interface``."""
+        meta = self.interfaces_meta(snap)
+        link["interfaces_measured_at"] = meta.get("measured_at")
+        link["interfaces_age_s"] = meta.get("age_s")
+        link["interfaces_state"] = meta.get("state")
+        if meta.get("state") != FRESH and meta.get("state") != "disabled":
+            link["interfaces_note"] = {
+                "pending": "Aún no hay medición de adaptadores: interfaz sin identificar.",
+                "stale": f"Medición de adaptadores de hace {meta.get('age_s')} s (renovación retrasada o fallida): "
+                         "la interfaz puede no ser la actual.",
+                "expired": f"Medición de adaptadores de hace {meta.get('age_s')} s, más que el máximo admitido: "
+                           "no se usa; interfaz sin identificar.",
+            }.get(meta.get("state"), "")
 
     def _egress(self, link: dict[str, Any]) -> None:
         """Completa la evidencia de salida con el servidor propio, si está configurado y la IP local coincide."""
@@ -270,16 +290,20 @@ class NodeAgent:
         t = self.targets[name]
         timeout = float(self.limits["timeout_s"])
         started = round(time.time(), 3)
+        # Una sola lectura de la caché por consulta: la interfaz atribuida y su hora/edad salen de la misma medición.
+        snap = self._iface_snapshot()
+        ifaces = (lambda: snap["interfaces"]) if self._ifaces else None
         try:
             try:
                 if t["kind"] == "tcp_connect":
-                    r = probes.tcp_connect(t["address"], timeout, self.interfaces)
+                    r = probes.tcp_connect(t["address"], timeout, ifaces)
                 elif t["kind"] == "dns_resolve":
-                    r = probes.dns_resolve(t["host"], timeout, self.interfaces)
+                    r = probes.dns_resolve(t["host"], timeout, ifaces)
                 else:
                     r = probes.http_query(t["url"], "GET" if t["kind"] == "http_get" else "HEAD", timeout,
-                                          t.get("return_body_bytes", 0), self.interfaces, self._ssl_context)
+                                          t.get("return_body_bytes", 0), ifaces, self._ssl_context)
                 if r.get("link"):
+                    self._annotate_link(r["link"], snap)
                     self._egress(r["link"])
             finally:
                 self._slots.release()
@@ -315,6 +339,8 @@ class NodeAgent:
         with self._state:
             cooling = {k: round(v - now, 1) for k, v in self._cooldown.items() if v > now}
             last_seq = self._seq
+        snap = self._iface_snapshot()
+        meta, ifaces = self.interfaces_meta(snap), snap["interfaces"]
         return {
             "node_id": self.node_id, "service": SERVICE, "version": __version__, "api": NODE_API,
             "hostname": socket.gethostname(), "platform": platform.platform(),
@@ -324,8 +350,10 @@ class NodeAgent:
                             "note": t.get("note", "")} for n, t in self.targets.items()},
             "limits": self.limits, "cooling_down": cooling,
             "egress_check_configured": bool(self.cfg.get("egress_check")),
+            # La lista NO es una medición de este instante: ver interfaces_meta (hora, edad y estado).
             "interfaces": [{k: i.get(k) for k in ("name", "kind", "gateway")} | {"ips": i.get("ips")}
-                           for i in self.interfaces()],
+                           for i in ifaces],
+            "interfaces_meta": meta,
             "credentials_locked": self.tokens.locked,
         }
 
@@ -402,6 +430,10 @@ class NodeAgent:
             self._error(h, 500, "internal_error", "Error interno; ver node-audit.jsonl en el nodo")
 
     def start(self) -> "NodeAgent":
+        if self._ifaces:
+            # Primera medición antes de atender (como mucho INTERFACES_FIRST_WAIT_S); si tarda más, se atiende igual
+            # y las respuestas dicen "pending" hasta que llegue.
+            self._ifaces.start(wait_first_s=INTERFACES_FIRST_WAIT_S)
         self._thread = threading.Thread(target=self.httpd.serve_forever, name="cauce-node", daemon=True)
         self._thread.start()
         return self
@@ -411,4 +443,6 @@ class NodeAgent:
         self.httpd.server_close()
         if self._thread:
             self._thread.join(timeout=5)
+        if self._ifaces:
+            self._ifaces.stop()
         self.audit.record("node.stopped", f"Agente {self.node_id} detenido", node_id=self.node_id)

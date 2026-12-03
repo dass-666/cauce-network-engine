@@ -71,7 +71,8 @@ Cada resultado incluye un bloque `link`:
 | Campo | De dónde sale | Qué demuestra |
 |---|---|---|
 | `local_ip` | `getsockname()` del socket que hizo la consulta | Con qué IP local salió de verdad el tráfico. |
-| `interface` | Detección de interfaces del motor, buscando quién posee `local_ip` | Nombre y tipo del adaptador (Wi-Fi, Ethernet…) y su puerta de enlace. |
+| `interface` | Última medición de adaptadores (caché, ver abajo), buscando quién posee `local_ip` | Nombre y tipo del adaptador (Wi-Fi, Ethernet…) y su puerta de enlace **según esa medición**. |
+| `interfaces_measured_at`, `interfaces_age_s`, `interfaces_state` | Caché de adaptadores | Hora y edad de la medición usada para `interface`, y su estado (`fresh`, `stale`, `expired`, `pending`). Si no es `fresh`, `interfaces_note` lo explica. |
 | `remote_ip`, `remote_port` | `getpeername()` | A qué IP se conectó tras resolver el nombre. |
 | `via_tailscale` | `local_ip` dentro de 100.64.0.0/10 | **Aviso**: la consulta salió por Tailscale y no por la conexión del domicilio (p. ej. nodo de salida activado). |
 | `egress_ip`, `egress_source` | Servidor **propio**: cabecera `X-Cauce-Observed-Ip` del destino, o `egress_check.url` | La IP con la que ese servidor vio llegar la conexión. |
@@ -85,6 +86,26 @@ interfaz: que el tráfico salió por el adaptador del domicilio, no con qué IP 
 
 Contrato del servidor propio de comprobación (cualquiera de las tres formas): cabecera `X-Cauce-Observed-Ip`, cuerpo
 JSON `{"ip": "…"}` o la IP en texto plano. Se consulta como mucho una vez cada 60 s.
+
+### Medición de adaptadores (caché en segundo plano)
+
+En Windows, detectar los adaptadores lanza PowerShell (`Get-NetAdapter`, `Get-NetIPAddress`, `Get-NetRoute`,
+`Get-NetIPInterface`) y tarda 2–3 s, más con el equipo cargado. Hasta ahora se medía dentro de la petición que
+encontraba la caché vencida (cada 60 s): `/info` y las consultas tardaban esos segundos y la MSI lo veía como una caída.
+
+Ahora un hilo del agente mide al arrancar y luego cada 60 s, y **ninguna petición espera a PowerShell**. Cada respuesta
+dice de cuándo es la medición:
+
+| Estado | Edad de la medición | Qué se entrega |
+|---|---|---|
+| `pending` | aún no hay ninguna (recién arrancado) | lista vacía; `interface: null` |
+| `fresh` | ≤ 90 s (60 s + 30 s de margen) | la lista |
+| `stale` | 90–300 s (la renovación se retrasó o falló) | la lista, marcada como antigua, con `interfaces_note` |
+| `expired` | > 300 s | **nada**: lista vacía e `interface: null`; no se atribuye un adaptador con datos tan viejos |
+
+`GET /info` añade `interfaces_meta`: `state`, `measured_at` (hora Unix), `age_s`, `ttl_s`, `max_age_s`, `refresh_ms`
+(lo que tardó la última medición), `refreshing` y `last_error`. Si una renovación falla se conserva la última buena
+con su hora real: nunca se presenta como nueva. Medición de rendimiento reproducible: `python scripts/bench_nodo_info.py`.
 
 ## Límites y respeto al destino
 
@@ -101,7 +122,7 @@ JSON `{"ip": "…"}` o la IP en texto plano. Se consulta como mucho una vez cada
 | Método y ruta | Credencial | Devuelve |
 |---|---|---|
 | `GET /ping` | no (sí IP autorizada) | `{ok, service, api}` |
-| `GET /info` | `read` | identidad, destinos, límites, interfaces, pausas activas |
+| `GET /info` | `read` | identidad, destinos, límites, interfaces (con `interfaces_meta`: hora, edad y estado de la medición), pausas activas |
 | `POST /jobs` | `read` | resultado de una consulta de la lista blanca |
 | `GET /results?since=N&limit=M` | `read` | resultados guardados (últimos 500 en memoria; todos en `results.jsonl`) |
 
