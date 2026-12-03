@@ -41,7 +41,7 @@ MAX_RESULTS_MEMORY = 500
 EGRESS_TTL_S = 60.0
 INTERFACES_TTL_S = 60.0          # cada cuánto se vuelve a medir la lista de adaptadores (en segundo plano)
 INTERFACES_MAX_AGE_S = 300.0     # más antigua que esto, la medición no se usa ni se muestra
-INTERFACES_FIRST_WAIT_S = 10.0   # al arrancar, espera como mucho esto a la primera medición antes de atender
+# Al arrancar NO se espera a la primera medición: el servidor atiende enseguida y responde «pending» hasta que llegue.
 _REQ_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 JOB_FIELDS = {"target", "request_id"}
 
@@ -100,7 +100,8 @@ class NodeAgent:
         # La detección de adaptadores (PowerShell en Windows) tarda segundos: la hace un hilo aparte y las peticiones
         # solo leen la última medición, con su hora y su edad. Ver ifcache.py.
         self._ifaces: Optional[InterfaceCache] = (
-            InterfaceCache(interfaces, INTERFACES_TTL_S, INTERFACES_MAX_AGE_S) if interfaces else None)
+            InterfaceCache(interfaces, INTERFACES_TTL_S, INTERFACES_MAX_AGE_S, on_error=self._iface_error)
+            if interfaces else None)
         self.started = time.time()
         agent = self
 
@@ -159,6 +160,12 @@ class NodeAgent:
     def interfaces(self) -> list[dict[str, Any]]:
         """Última lista utilizable de adaptadores. Nunca espera a la detección (vacía si no hay o está caducada)."""
         return self._ifaces.interfaces() if self._ifaces else []
+
+    def _iface_error(self, kind: str, detail: str, failures: int) -> None:
+        """Fallo de la detección de adaptadores: el detalle solo va a la auditoría LOCAL del nodo, una vez por racha."""
+        if failures == 1:
+            self.audit.record("node.interfaces_failed", f"La detección de adaptadores falló ({kind})", node_id=self.node_id,
+                              error_type=kind, detail=detail)
 
     def _iface_snapshot(self) -> dict[str, Any]:
         if not self._ifaces:
@@ -430,12 +437,11 @@ class NodeAgent:
             self._error(h, 500, "internal_error", "Error interno; ver node-audit.jsonl en el nodo")
 
     def start(self) -> "NodeAgent":
-        if self._ifaces:
-            # Primera medición antes de atender (como mucho INTERFACES_FIRST_WAIT_S); si tarda más, se atiende igual
-            # y las respuestas dicen "pending" hasta que llegue.
-            self._ifaces.start(wait_first_s=INTERFACES_FIRST_WAIT_S)
         self._thread = threading.Thread(target=self.httpd.serve_forever, name="cauce-node", daemon=True)
         self._thread.start()
+        if self._ifaces:
+            # Después de atender: ninguna petición espera a PowerShell, tampoco al arrancar («pending» hasta la 1.ª).
+            self._ifaces.start()
         return self
 
     def stop(self) -> None:
@@ -443,6 +449,6 @@ class NodeAgent:
         self.httpd.server_close()
         if self._thread:
             self._thread.join(timeout=5)
-        if self._ifaces:
-            self._ifaces.stop()
-        self.audit.record("node.stopped", f"Agente {self.node_id} detenido", node_id=self.node_id)
+        ifaces_stopped = self._ifaces.stop() if self._ifaces else True
+        self.audit.record("node.stopped", f"Agente {self.node_id} detenido", node_id=self.node_id,
+                          interfaces_thread_stopped=ifaces_stopped)

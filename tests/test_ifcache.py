@@ -9,8 +9,11 @@ import threading
 import time
 import unittest
 
+import json
+from unittest import mock
+
 import helpers  # noqa: F401  (ajusta sys.path)
-from cauce.remote import NODE_PREFIX, nodeconfig
+from cauce.remote import NODE_PREFIX, nodeconfig, probes
 from cauce.remote import agent as agent_mod
 from cauce.remote.agent import NodeAgent
 from cauce.remote.ifcache import EXPIRED, FRESH, PENDING, STALE, InterfaceCache
@@ -76,11 +79,46 @@ class InterfaceCacheTest(unittest.TestCase):
         self.assertEqual(s["state"], STALE)
         self.assertEqual(s["measured_at"], measured)       # no se finge una medición nueva
         self.assertEqual(s["age_s"], 120.0)
-        self.assertIn("PowerShell no respondió", s["last_error"])
+        self.assertEqual(s["last_error"], "RuntimeError")        # solo el tipo: el texto no sale del nodo
+        self.assertEqual(s["consecutive_failures"], 1)
         self.fail = False
         self.c.refresh_now()
         s = self.c.snapshot()
-        self.assertEqual((s["state"], s["age_s"], s["last_error"]), (FRESH, 0.0, None))
+        self.assertEqual((s["state"], s["age_s"], s["last_error"], s["consecutive_failures"]), (FRESH, 0.0, None, 0))
+
+    def test_on_error_recibe_el_detalle_y_cuenta_la_racha(self):
+        seen = []
+        c = InterfaceCache(lambda: (_ for _ in ()).throw(RuntimeError("C:\\Users\\ronaldo secreto")),
+                           on_error=lambda k, d, n: seen.append((k, d, n)))
+        c.refresh_now()
+        c.refresh_now()
+        self.assertEqual([(k, n) for k, _, n in seen], [("RuntimeError", 1), ("RuntimeError", 2)])
+        self.assertIn("ronaldo", seen[0][1])                      # el detalle existe, pero solo para la auditoría local
+        self.assertNotIn("ronaldo", repr(c.snapshot()))
+
+    def test_stop_termina_el_hilo_y_lo_dice(self):
+        c = InterfaceCache(lambda: LO, ttl_s=60, max_age_s=300).start()
+        self.assertTrue(c._first.wait(2))
+        t0 = time.perf_counter()
+        self.assertTrue(c.stop())                                   # esperaba los 60 s del TTL: sale al momento
+        self.assertLess(time.perf_counter() - t0, 1.0)
+        self.assertFalse(c._thread.is_alive())
+
+    def test_stop_con_deteccion_colgada_no_espera_ni_publica_el_resultado_tardio(self):
+        release = threading.Event()
+
+        def hung():
+            release.wait(10)
+            return LO
+        c = InterfaceCache(hung, ttl_s=60, max_age_s=300).start()
+        time.sleep(0.05)
+        t0 = time.perf_counter()
+        self.assertFalse(c.stop(timeout_s=0.2))                     # dice la verdad: el hilo sigue en PowerShell
+        self.assertLess(time.perf_counter() - t0, 1.0)
+        release.set()
+        c._thread.join(2)
+        self.assertFalse(c._thread.is_alive())                      # al volver, termina
+        self.assertEqual(c.snapshot()["state"], PENDING)            # y su medición tardía no se publica
 
     def test_max_age_no_puede_ser_menor_que_ttl(self):
         with self.assertRaises(ValueError):
@@ -102,14 +140,14 @@ class AgentNoBloqueaTest(unittest.TestCase):
         _, self.token = TokenStore(os.path.join(self.cfg["data_dir"], "tokens.dat")).create("msi")
         self.calls = 0
         self.release = threading.Event()
-        self._saved = (agent_mod.INTERFACES_TTL_S, agent_mod.INTERFACES_FIRST_WAIT_S)
+        self._saved = agent_mod.INTERFACES_TTL_S
         self.agent = None
 
     def tearDown(self):
         self.release.set()
         if self.agent:
             self.agent.stop()
-        agent_mod.INTERFACES_TTL_S, agent_mod.INTERFACES_FIRST_WAIT_S = self._saved
+        agent_mod.INTERFACES_TTL_S = self._saved
         self.svc.stop()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
@@ -158,16 +196,17 @@ class AgentNoBloqueaTest(unittest.TestCase):
         self.assertEqual(r["link"]["interfaces_state"], EXPIRED)
         self.assertIn("no se usa", r["link"]["interfaces_note"])
 
-    def test_pendiente_si_la_primera_medicion_no_llega(self):
-        agent_mod.INTERFACES_FIRST_WAIT_S = 0.1
+    def test_al_arrancar_no_espera_a_la_primera_medicion(self):
         blocked = threading.Event()
 
         def never():
             blocked.wait(10)
             return LO
 
+        t0 = time.perf_counter()
         self.agent = NodeAgent(self.cfg, interfaces=never).start()
         st, info = raw(self.agent.port, "GET", NODE_PREFIX + "/info", self.token)
+        self.assertLess(time.perf_counter() - t0, 1.0)              # ni start() ni /info esperan a PowerShell
         self.assertEqual(st, 200)
         self.assertEqual(info["interfaces"], [])
         self.assertEqual(info["interfaces_meta"]["state"], PENDING)
@@ -175,6 +214,52 @@ class AgentNoBloqueaTest(unittest.TestCase):
         self.assertIsNone(r["link"]["interface"])
         self.assertIn("Aún no hay medición", r["link"]["interfaces_note"])
         blocked.set()
+
+    def test_error_de_deteccion_no_sale_por_info_y_queda_en_la_auditoria_local(self):
+        def broken():
+            raise RuntimeError("PowerShell falló (1): C:\\Users\\ronaldo\\perfil acceso denegado")
+        self.agent = NodeAgent(self.cfg, interfaces=broken).start()
+        deadline = time.monotonic() + 5
+        while self.agent._ifaces.snapshot()["last_error"] is None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        st, info = raw(self.agent.port, "GET", NODE_PREFIX + "/info", self.token)
+        self.assertEqual(info["interfaces_meta"]["last_error"], "RuntimeError")
+        self.assertNotIn("ronaldo", json.dumps(info))
+        self.agent._ifaces.refresh_now()                           # segundo fallo seguido: no se repite en la auditoría
+        with open(os.path.join(self.cfg["data_dir"], "node-audit.jsonl"), encoding="utf-8") as fh:
+            rows = [json.loads(x) for x in fh if "node.interfaces_failed" in x]
+        self.assertEqual(len(rows), 1)
+        self.assertIn("ronaldo", json.dumps(rows[0], ensure_ascii=False))   # el detalle sí, pero solo en el nodo
+
+    def test_la_interfaz_y_su_edad_salen_de_la_misma_medicion(self):
+        """Si la caché se renueva DURANTE la consulta, la evidencia sigue citando la medición con la que se atribuyó."""
+        gen = {"n": 0}
+
+        def fetch():
+            gen["n"] += 1
+            return LO if gen["n"] == 1 else [dict(LO[0], name="otra")]
+        self.agent = NodeAgent(self.cfg, interfaces=fetch).start()
+        self.assertTrue(self.agent._ifaces._first.wait(2))
+        before = self.agent._ifaces.snapshot()["measured_at"]
+        real = probes.tcp_connect
+
+        def during(addr, timeout, ifaces):
+            self.agent._ifaces.refresh_now()                       # llega una medición nueva en mitad de la consulta
+            return real(addr, timeout, ifaces)
+        with mock.patch.object(probes, "tcp_connect", during):
+            st, r = raw(self.agent.port, "POST", NODE_PREFIX + "/jobs", self.token, {"target": "tcp"})
+        self.assertEqual(st, 200, r)
+        self.assertEqual(r["link"]["interface"]["name"], "lo")
+        self.assertEqual(r["link"]["interfaces_measured_at"], before)
+        self.assertEqual(self.agent._ifaces.snapshot()["interfaces"][0]["name"], "otra")
+
+    def test_parar_el_agente_detiene_el_hilo_de_adaptadores(self):
+        self.agent = NodeAgent(self.cfg, interfaces=lambda: LO).start()
+        self.assertTrue(self.agent._ifaces._first.wait(2))
+        self.agent.stop()
+        th = self.agent._ifaces._thread
+        self.agent = None
+        self.assertFalse(th.is_alive())
 
 
 if __name__ == "__main__":
