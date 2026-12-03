@@ -38,7 +38,11 @@ from .netcheck import detect_tailscale_ip, resolve_listen_host
 MAX_BODY = 4096
 MAX_RESULTS_MEMORY = 500
 EGRESS_TTL_S = 60.0
-INTERFACES_TTL_S = 60.0
+# Las interfaces se miden en un hilo aparte (en Windows Get-NetAdapter tarda 2-7 s): ninguna petición
+# espera a la detección. La respuesta lleva la antigüedad de la medición y su estado.
+INTERFACES_REFRESH_S = 60.0     # cada cuánto se vuelve a medir
+INTERFACES_STALE_FACTOR = 2.0   # más viejo que REFRESH*FACTOR: "stale" (se informa, pero no como actual)
+INTERFACES_EXPIRE_S = 600.0     # más viejo que esto: "expired" (la lista se omite)
 _REQ_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 JOB_FIELDS = {"target", "request_id"}
 
@@ -95,8 +99,11 @@ class NodeAgent:
         self._slots = threading.BoundedSemaphore(int(self.limits["max_concurrent"]))
         self._egress_cache: Optional[dict[str, Any]] = None
         self._ifaces_fn = interfaces
-        self._ifaces_cache: tuple[float, list[dict[str, Any]]] = (0.0, [])
-        self._ifaces_lock = threading.Lock()
+        # (lista, instante monotónico de la medición, hora de pared, duración s, error) de la última medición
+        self._ifaces_cache: dict[str, Any] = {"data": [], "mono": None, "wall": None, "took_s": None, "error": None}
+        self._ifaces_lock = threading.Lock()          # protege solo la lectura/escritura de la caché, nunca la detección
+        self._ifaces_stop = threading.Event()
+        self._ifaces_thread: Optional[threading.Thread] = None
         self.started = time.time()
         agent = self
 
@@ -152,19 +159,51 @@ class NodeAgent:
         return p
 
     # --- interfaces y salida --------------------------------------------
-    def interfaces(self) -> list[dict[str, Any]]:
-        if not self._ifaces_fn:
-            return []
+    def _refresh_interfaces(self) -> None:
+        """Mide las interfaces (puede tardar segundos) FUERA de cualquier cerrojo y guarda el resultado."""
+        t0 = time.monotonic()
+        try:
+            data, err = self._ifaces_fn(), None
+        except Exception as e:           # nunca se propaga ni se muestra la traza
+            data, err = None, type(e).__name__
+        took = time.monotonic() - t0
         with self._ifaces_lock:
-            ts, cached = self._ifaces_cache
-            if time.monotonic() - ts < INTERFACES_TTL_S and ts:
-                return cached
-            try:
-                cached = self._ifaces_fn()
-            except Exception:
-                cached = []
-            self._ifaces_cache = (time.monotonic(), cached)
-            return cached
+            c = self._ifaces_cache
+            if err is None:
+                c.update(data=data, mono=time.monotonic(), wall=time.time(), error=None)
+            else:                        # se conserva la última medición buena y se marca el fallo
+                c["error"] = err
+            c["took_s"] = round(took, 2)
+
+    def _interfaces_loop(self) -> None:
+        while not self._ifaces_stop.is_set():
+            self._refresh_interfaces()
+            self._ifaces_stop.wait(INTERFACES_REFRESH_S)
+
+    def interfaces_view(self) -> dict[str, Any]:
+        """Última medición conocida, sin esperar nunca. `state`: unknown | fresh | stale | expired."""
+        if not self._ifaces_fn:
+            return {"interfaces": [], "interfaces_state": "disabled", "interfaces_checked_at": None,
+                    "interfaces_age_s": None, "interfaces_error": None}
+        with self._ifaces_lock:
+            c = dict(self._ifaces_cache)
+        if c["mono"] is None:
+            state, age = "unknown", None
+        else:
+            age = round(time.monotonic() - c["mono"], 1)
+            if age > INTERFACES_EXPIRE_S:
+                state = "expired"
+            elif age > INTERFACES_REFRESH_S * INTERFACES_STALE_FACTOR:
+                state = "stale"
+            else:
+                state = "fresh"
+        data = c["data"] if state in ("fresh", "stale") else []   # una medición caducada no se presenta
+        return {"interfaces": data, "interfaces_state": state,
+                "interfaces_checked_at": c["wall"], "interfaces_age_s": age,
+                "interfaces_error": c["error"]}
+
+    def interfaces(self) -> list[dict[str, Any]]:
+        return self.interfaces_view()["interfaces"]
 
     def _egress(self, link: dict[str, Any]) -> None:
         """Completa la evidencia de salida con el servidor propio, si está configurado y la IP local coincide."""
@@ -312,6 +351,7 @@ class NodeAgent:
 
     def info(self) -> dict[str, Any]:
         now = time.time()
+        iv = self.interfaces_view()
         with self._state:
             cooling = {k: round(v - now, 1) for k, v in self._cooldown.items() if v > now}
             last_seq = self._seq
@@ -325,7 +365,9 @@ class NodeAgent:
             "limits": self.limits, "cooling_down": cooling,
             "egress_check_configured": bool(self.cfg.get("egress_check")),
             "interfaces": [{k: i.get(k) for k in ("name", "kind", "gateway")} | {"ips": i.get("ips")}
-                           for i in self.interfaces()],
+                           for i in iv["interfaces"]],
+            "interfaces_state": iv["interfaces_state"], "interfaces_checked_at": iv["interfaces_checked_at"],
+            "interfaces_age_s": iv["interfaces_age_s"], "interfaces_error": iv["interfaces_error"],
             "credentials_locked": self.tokens.locked,
         }
 
@@ -404,9 +446,13 @@ class NodeAgent:
     def start(self) -> "NodeAgent":
         self._thread = threading.Thread(target=self.httpd.serve_forever, name="cauce-node", daemon=True)
         self._thread.start()
+        if self._ifaces_fn and not self._ifaces_thread:
+            self._ifaces_thread = threading.Thread(target=self._interfaces_loop, name="cauce-node-ifaces", daemon=True)
+            self._ifaces_thread.start()
         return self
 
     def stop(self) -> None:
+        self._ifaces_stop.set()
         self.httpd.shutdown()
         self.httpd.server_close()
         if self._thread:

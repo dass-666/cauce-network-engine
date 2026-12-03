@@ -12,13 +12,16 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import helpers  # noqa: F401  (ajusta sys.path)
 from cauce.audit import verify_file
 from cauce.remote import NODE_PREFIX, nodeconfig, probes
 from cauce.remote.__main__ import main as remote_main
+from cauce.remote import agent as agent_mod
 from cauce.remote.agent import NodeAgent
 from cauce.remote.coordinator import Coordinator, CoordinatorError, NodeClient, NodeRegistry, check_node_url
 from cauce.remote.netcheck import AddressError, resolve_listen_host
@@ -522,6 +525,89 @@ class TlsTest(unittest.TestCase):
         r = probes.http_query(f"https://localhost:{self.svc.port}/salud", "GET", 5, ssl_context=ctx)
         self.assertTrue(r["ok"], r)
         self.assertIn("tls", r["latency_ms"])
+
+
+class InterfacesEnCacheTest(unittest.TestCase):
+    """GET /info no espera a la detección de interfaces (en Windows tarda 2-7 s) y declara la antigüedad."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cauce-ifaces-")
+        self.cfg = nodeconfig.load(overrides={
+            "node_id": "casa2", "data_dir": os.path.join(self.tmp, "nodo"),
+            "targets": {"local": {"kind": "tcp_connect", "address": "127.0.0.1:1"}}})
+        self.cfg["listen"]["port"] = 0
+        os.makedirs(self.cfg["data_dir"], exist_ok=True)
+        _, self.token = TokenStore(os.path.join(self.cfg["data_dir"], "tokens.dat")).create("msi")
+        self.agent = None
+
+    def tearDown(self):
+        if self.agent:
+            self.agent.stop()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def info(self):
+        return raw(self.agent.port, "GET", NODE_PREFIX + "/info", self.token)[1]
+
+    def wait_state(self, state, timeout=5.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            d = self.info()
+            if d["interfaces_state"] == state:
+                return d
+            time.sleep(0.05)
+        self.fail(f"el estado nunca llegó a {state}: {self.info()['interfaces_state']}")
+
+    def test_info_no_espera_a_una_deteccion_lenta(self):
+        gate = threading.Event()
+
+        def slow():
+            gate.wait(10)
+            return [{"name": "wifi", "kind": "wifi", "ips": ["192.0.2.5"], "gateway": "192.0.2.1"}]
+        self.agent = NodeAgent(self.cfg, interfaces=slow).start()
+        t0 = time.perf_counter()
+        d = self.info()
+        self.assertLess(time.perf_counter() - t0, 1.0)
+        self.assertEqual((d["interfaces_state"], d["interfaces"], d["interfaces_age_s"]), ("unknown", [], None))
+        gate.set()
+        d = self.wait_state("fresh")
+        self.assertEqual(d["interfaces"][0]["name"], "wifi")
+        self.assertIsNotNone(d["interfaces_checked_at"])
+        self.assertLess(d["interfaces_age_s"], 5)
+
+    def test_medicion_vieja_se_marca_stale_y_caducada_se_omite(self):
+        self.agent = NodeAgent(self.cfg, interfaces=lambda: [{"name": "lo", "kind": "loopback", "ips": ["127.0.0.1"]}]).start()
+        self.wait_state("fresh")
+        with mock.patch.object(agent_mod, "INTERFACES_REFRESH_S", 0.01), \
+                mock.patch.object(agent_mod, "INTERFACES_EXPIRE_S", 10_000):
+            time.sleep(0.1)
+            d = self.info()
+            self.assertEqual(d["interfaces_state"], "stale")
+            self.assertEqual(d["interfaces"][0]["name"], "lo")     # se informa, pero marcada como no actual
+        with mock.patch.object(agent_mod, "INTERFACES_EXPIRE_S", 0.01):
+            time.sleep(0.1)
+            d = self.info()
+            self.assertEqual((d["interfaces_state"], d["interfaces"]), ("expired", []))   # no se presenta como actual
+
+    def test_si_la_deteccion_falla_se_conserva_la_ultima_buena_marcada(self):
+        calls = {"n": 0}
+
+        def flaky():
+            calls["n"] += 1
+            if calls["n"] > 1:
+                raise RuntimeError("PowerShell agotó el tiempo")
+            return [{"name": "wifi", "kind": "wifi", "ips": ["192.0.2.5"]}]
+        self.agent = NodeAgent(self.cfg, interfaces=flaky).start()
+        self.wait_state("fresh")
+        self.agent._refresh_interfaces()
+        d = self.info()
+        self.assertEqual(d["interfaces_error"], "RuntimeError")     # solo el tipo, nunca la traza ni el texto
+        self.assertEqual(d["interfaces"][0]["name"], "wifi")
+        self.assertIn(d["interfaces_state"], ("fresh", "stale"))
+
+    def test_sin_funcion_de_interfaces(self):
+        self.agent = NodeAgent(self.cfg, interfaces=None).start()
+        d = self.info()
+        self.assertEqual((d["interfaces_state"], d["interfaces"]), ("disabled", []))
 
 
 if __name__ == "__main__":

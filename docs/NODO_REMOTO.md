@@ -101,7 +101,7 @@ JSON `{"ip": "…"}` o la IP en texto plano. Se consulta como mucho una vez cada
 | Método y ruta | Credencial | Devuelve |
 |---|---|---|
 | `GET /ping` | no (sí IP autorizada) | `{ok, service, api}` |
-| `GET /info` | `read` | identidad, destinos, límites, interfaces, pausas activas |
+| `GET /info` | `read` | identidad, destinos, límites, interfaces (con `interfaces_state`, `interfaces_checked_at` e `interfaces_age_s`), pausas activas |
 | `POST /jobs` | `read` | resultado de una consulta de la lista blanca |
 | `GET /results?since=N&limit=M` | `read` | resultados guardados (últimos 500 en memoria; todos en `results.jsonl`) |
 
@@ -139,3 +139,19 @@ propia lista blanca. `check` y `sweep` recorren todos. Para añadir otro domicil
    127.0.0.1 en la simulación). La IP local sí se informa siempre.
 6. **Sin arranque automático ni servicio de Windows.**
 7. **IPv6 de Tailscale no admitida** para escuchar (solo la IPv4 100.x).
+
+## Interfaces en caché: antigüedad y estados
+
+El agente mide las interfaces en un hilo aparte cada 60 s (en Windows `Get-NetAdapter` tarda 2–7 s) y `GET /info`
+responde con la última medición sin esperarla. Cada respuesta dice qué tan vieja es:
+
+| `interfaces_state` | Significado | `interfaces` |
+|---|---|---|
+| `fresh` | medida hace ≤ 120 s | la lista |
+| `stale` | entre 120 s y 10 min | la última lista buena; **no es actual** |
+| `expired` | más de 10 min | vacía |
+| `unknown` | aún no hubo ninguna medición (arranque) | vacía |
+| `disabled` | el agente no tiene detección | vacía |
+
+`interfaces_age_s` es la antigüedad y `interfaces_error` solo el tipo de excepción si la última medición falló
+(se conserva la última buena, marcada). Un consumidor no debe tratar `stale` como estado actual.
