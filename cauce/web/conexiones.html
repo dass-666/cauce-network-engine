@@ -299,7 +299,23 @@ async function refresh() { try { render(await api("GET", "/management")); render
 const REMST = { online:["ok","Disponible"], offline:["bad","Sin respuesta"], unauthorized:["bad","Credencial rechazada"], mismatch:["bad","Identidad distinta"],
   locked:["warn","Credenciales bloqueadas"], error:["bad","Error"], sin_actualizar:["warn","Información antigua"], desconocido:["gray","Desconocido"] };
 const PUBST = { activo:["ok","Publicador activo"], sin_latidos:["warn","Publicador sin latidos"], detenido:["bad","Publicador detenido"], no_iniciado:["gray","Publicador no iniciado"] };
-const EVK = { desconexion:["bad","Desconexión"], recuperado:["ok","Recuperación"], restriccion:["warn","Restricción"], consultas:["info","Consultas"], registrado:["info","Registro"], retirado:["gray","Retirado"], cambio:["gray","Cambio"] };
+// E22 · disponibilidad CLASIFICADA (un fallo puntual no es una desconexión) y antigüedad de la medición de adaptadores
+const AVST = { disponible:["ok","Disponible"], degradado:["warn","Conectividad degradada"], desconectado:["bad","Desconectado"],
+  recuperando:["warn","Respondiendo de nuevo (sin confirmar)"], recuperado:["ok","Recuperado"], rechazado:["bad","Responde pero rechaza"],
+  sin_confirmar:["warn","Sin respuesta (sin confirmar)"], sin_actualizar:["warn","Información antigua"], desconocido:["gray","Desconocido"] };
+const ADST = { fresh:["ok","medición actual"], stale:["warn","medición ANTIGUA"], expired:["bad","medición CADUCADA: no se usa"],
+  pending:["gray","sin medir todavía"], disabled:["gray","sin detección"], no_informado:["gray","antigüedad no informada"], desconocido:["gray","desconocida"] };
+const FASE = { connect:"al conectar", read:"esperando la respuesta" };
+function availTag(n) { const a = n.availability || {}; return tag(AVST[a.display] || REMST[n.state] || ["gray", a.display || n.state]); }
+function availDetail(n) { const a = n.availability || {}; if (!a.classified) return `<small>${a.display === "sin_confirmar" ? "publicador anterior: un fallo no se puede distinguir de una desconexión" : ""}</small>`;
+  const lf = a.last_failure; const p = [];
+  if (a.consecutive_failures) p.push(`${a.consecutive_failures} comprobación(es) fallida(s) seguida(s)`);
+  if (a.state === "recuperando") p.push(`${a.consecutive_ok} respuesta(s) correcta(s); falta confirmar`);
+  p.push(`${a.recent_failures} fallo(s) en las últimas ${a.recent_checks} comprobaciones`);
+  if (lf) p.push(`último fallo ${lf.at ? ago((Date.now()/1000) - lf.at) : ""}: ${esc(lf.code || "")}${lf.call ? " en " + esc(lf.call) : ""}${lf.phase ? " " + (FASE[lf.phase] || esc(lf.phase)) : ""}`);
+  return `<small data-fallos="${esc(a.consecutive_failures)}">${p.join(" · ")}</small>`; }
+function adTag(n) { const d = n.adapters || {}; return `<span data-adaptadores="${esc(d.state)}">${tag(ADST[d.state] || ["gray", d.state])}${d.age_s != null ? ` <small>de hace ${Math.round(d.age_s)} s</small>` : ""}</span>`; }
+const EVK = { fallo_puntual:["warn","Fallo puntual"], desconexion:["bad","Desconexión"], recuperado:["ok","Recuperación"], restriccion:["warn","Restricción"], consultas:["info","Consultas"], registrado:["info","Registro"], retirado:["gray","Retirado"], cambio:["gray","Cambio"] };
 const ORDTXT = { register:"Registrar", remove:"Retirar", rename:"Nombre", queries:"Consultas" };
 function renderRemote(r) {
   const el = document.getElementById("remBody");
@@ -320,10 +336,11 @@ function renderRemote(r) {
   const nodes = r.nodes || [];
   h += nodes.map(n => { const q = n.queries || {};
     return `<div class="card" data-nodo="${esc(n.id)}" style="margin-bottom:10px">
-    <div class="row"><h3 style="flex:1">${esc(n.name || n.id)} <small>${n.name ? esc(n.id) : ""}${n.hostname ? " · " + esc(n.hostname) : ""}</small></h3>${tag(REMST[n.state] || ["gray", n.state])}</div>
-    <div class="kv"><span>Comunicación privada</span><span>Tailscale <small>${esc(n.address)}</small> · <b data-rtt="${esc(n.rtt_ms)}">${n.rtt_ms != null ? esc(n.rtt_ms) + " ms" : "—"}</b> ida y vuelta${n.version ? " · v" + esc(n.version) : ""}
+    <div class="row"><h3 style="flex:1">${esc(n.name || n.id)} <small>${n.name ? esc(n.id) : ""}${n.hostname ? " · " + esc(n.hostname) : ""}</small></h3><span data-disponibilidad="${esc((n.availability || {}).display || n.state)}">${availTag(n)}</span></div>
+    <div class="kv"><span>Disponibilidad</span><span>${availDetail(n)}</span>
+      <span>Comunicación privada</span><span>Tailscale <small>${esc(n.address)}</small> · <b data-rtt="${esc(n.rtt_ms)}">${n.rtt_ms != null ? esc(n.rtt_ms) + " ms" : "—"}</b> ida y vuelta${n.version ? " · v" + esc(n.version) : ""}
         ${n.info_antigua ? tag(["warn", "dato de hace " + (n.info_age_s != null ? Math.round(n.info_age_s) + " s" : "?")]) : tag(["ok", "vigente"])}</span>
-      <span>Interfaz física del nodo</span><span>${n.interfaces.filter(i => i.ips.length && i.kind !== "vpn").map(i => `${esc(i.name)} (${esc(i.kind)}) ${esc(i.ips.join(", "))}`).join("; ") || "<small>sin informar</small>"}</span>
+      <span>Interfaz física del nodo</span><span>${n.interfaces.filter(i => i.ips.length && i.kind !== "vpn").map(i => `${esc(i.name)} (${esc(i.kind)}) ${esc(i.ips.join(", "))}`).join("; ") || "<small>sin informar</small>"} ${adTag(n)}</span>
       <span>Salida pública a internet</span><span>${n.egress_verified ? tag(["ok","Verificada"]) : tag(["warn","NO verificada"])} <small>${esc(n.egress_note || "")}</small></span>
       <span>Consultas a servicios propios</span><span data-consultas="${q.active ? "activas" : "pausadas"}">${q.active ? tag(["ok","Activas"]) + ` <small>cada ${esc(q.interval_s)} s · ${esc(q.runs)} hechas${q.last_run_at ? " · última " + ago((Date.now()/1000) - q.last_run_at) : ""}</small>`
           : tag([q.paused_by_restriction ? "warn" : "gray", q.paused_by_restriction ? "Pausadas por restricción" : "Pausadas"]) + (q.paused_reason ? ` <small>${esc(q.paused_reason)}</small>` : "")}</span>
@@ -343,7 +360,7 @@ function renderRemote(r) {
   h += `<details style="margin-top:6px" id="remHist"><summary>Historial de consultas (qué nodo las ejecutó)</summary><table><thead><tr><th>Cuándo</th><th>Nodo</th><th>Destino</th><th>Resultado</th><th>En el nodo</th><th>Origen</th></tr></thead><tbody>${(r.history || []).map(x => `<tr data-hist="${esc(x.node_id)}"><td><small>${new Date(x.ts * 1000).toLocaleString()}</small></td>
     <td>${esc(x.node_name || x.node_id)}</td><td>${esc(x.target)} <small>${esc(x.kind)}</small></td><td>${tag([x.outcome === "ok" ? "ok" : "warn", x.outcome])}${x.http_status ? " HTTP " + esc(x.http_status) : ""}</td>
     <td>${x.total_ms != null ? esc(x.total_ms) + " ms" : "—"}</td><td><small>${esc(x.origin)}</small></td></tr>`).join("") || `<tr><td class="muted">Sin consultas todavía</td></tr>`}</tbody></table></details>`;
-  h += `<details ${(r.events || []).length ? "open" : ""} style="margin-top:6px"><summary>Desconexiones, recuperaciones y restricciones</summary><table><tbody>${(r.events || []).map(e => `<tr data-evento="${esc(e.kind)}"><td><small>${new Date(e.ts * 1000).toLocaleString()}</small></td>
+  h += `<details ${(r.events || []).length ? "open" : ""} style="margin-top:6px"><summary>Fallos puntuales, desconexiones, recuperaciones y restricciones</summary><table><tbody>${(r.events || []).map(e => `<tr data-evento="${esc(e.kind)}"><td><small>${new Date(e.ts * 1000).toLocaleString()}</small></td>
     <td>${esc(e.node_id)}</td><td>${tag(EVK[e.kind] || ["gray", e.kind])}</td><td><small>${esc(e.text)}</small></td></tr>`).join("") || `<tr><td class="muted">Sin eventos</td></tr>`}</tbody></table></details>`;
   el.innerHTML = h;
 }

@@ -8,8 +8,16 @@ Reglas (las del coordinador y del nodo; aquí no se relajan):
 - Solo se ejecutan los destinos de la lista blanca del PROPIO nodo, con el coordinador (``run``). Sin proxy ni destino libre.
 - Un rechazo del servicio (``blocked_by_target``), un límite del nodo o un cortafuegos de destino PAUSA las consultas de
   ESE nodo con el motivo; nunca se pasa a otro nodo ni se reintenta para superarlo. Se reanudan solo a mano.
-- Un nodo que se desconecta: se anota el evento, no se consulta; al volver se anota la recuperación y las consultas
-  siguen con su ritmo normal (sin ponerse al día: nada se repite). Cada consulta lleva un identificador por hueco de
+- Disponibilidad (E22): UNA comprobación fallida NO es una desconexión. Se clasifica así (``clasificar``):
+    · fallo puntual → «degradado» (evento ``fallo_puntual``, cada fallo queda en nodos_remotos_disponibilidad.jsonl) y
+      se vuelve a comprobar a los RECHECK_S en vez de a los CHECK_S;
+    · OFFLINE_AFTER fallos de conectividad SEGUIDOS → «desconectado» (evento ``desconexion``, una vez);
+    · tras una desconexión, RECOVER_OK comprobaciones correctas seguidas → «recuperado» (evento ``recuperado``, una vez);
+      con una sola, «recuperando» (sin evento ni consultas);
+    · DEGRADED_RECENT o más fallos entre las últimas WINDOW comprobaciones, aunque la última fuera bien → «degradado»;
+    · credencial rechazada, identidad distinta o bloqueo → «rechazado» (el nodo SÍ respondió: no es conectividad).
+  Un nodo desconectado no se consulta; al volver, las consultas siguen con su ritmo normal (sin ponerse al día: nada
+  se repite). Cada consulta lleva un identificador por hueco de
   tiempo: si el publicador se reinicia dentro del mismo hueco, el nodo no la ejecuta dos veces.
 - Las credenciales de las órdenes (archivos .tok con DPAPI) se leen una vez, las guarda el coordinador (DPAPI) y el
   archivo se sobrescribe y se borra. Una orden de más de 10 min se descarta.
@@ -27,7 +35,18 @@ from typing import Any, Callable, Optional
 AQUI = os.path.dirname(os.path.abspath(__file__))
 VERSION = "1"
 CHECK_S = 30.0
+RECHECK_S = 10.0             # tras un fallo (o durante una recuperación) se confirma antes
 TICK_S = 2.0
+# Disponibilidad (ver ``clasificar``). Con RECHECK_S = 10 y el timeout de 10 s del coordinador, una desconexión real
+# se declara unos 50 s después del primer fallo; un corte de red de 2-6 s (los del 03-12) queda en «fallo puntual».
+OFFLINE_AFTER = 3            # fallos de conectividad SEGUIDOS para declarar «desconectado»
+RECOVER_OK = 2               # comprobaciones correctas SEGUIDAS para confirmar la recuperación
+WINDOW = 20                  # comprobaciones recientes que se recuerdan
+DEGRADED_RECENT = 2          # fallos dentro de WINDOW para seguir mostrando «degradado» aunque la última fuera bien
+RECOVERED_SHOW_S = 600.0     # «recuperado» se muestra 10 min y después pasa a «disponible»
+CONNECTIVITY_FAIL = {"offline", "error"}                 # sin respuesta, o respuesta que no es del agente
+REJECTED = {"unauthorized", "mismatch", "locked"}        # el nodo respondió, pero rechaza o no es quien debe
+AVAIL_FILE = "nodos_remotos_disponibilidad.jsonl"
 QUERY_MIN_S, QUERY_DEFAULT_S = 60.0, 120.0
 CONFIG_FILE = "nodos_remotos_config.json"
 RESTRICTION_CODES = {"target_cooling_down", "rate_limited", "too_many_requests", "node_busy"}
@@ -63,6 +82,95 @@ def pid_alive(pid: int) -> bool:
     return code.value == 259
 
 
+def _avail_inicial(last_state: Optional[str]) -> dict:
+    """Disponibilidad de partida. Con una configuración anterior (solo ``last_state``) se parte de lo que constaba: un
+    nodo que estaba ``offline`` cuenta como desconectado (su vuelta tendrá que confirmarse)."""
+    st = {"online": "disponible", None: "desconocido"}.get(last_state)
+    if st is None:
+        st = "desconectado" if last_state in CONNECTIVITY_FAIL else ("rechazado" if last_state in REJECTED else "desconocido")
+    return {"state": st, "fails": 0, "oks": 0, "recent": [], "since": None, "down_since": None, "recovered_at": None,
+            "last_failure": None}
+
+
+def clasificar(prev: Optional[dict], chk: dict, now: float) -> tuple[dict, list[tuple[str, str]], dict]:
+    """Aplica UNA comprobación a la disponibilidad anterior. Pura y determinista (sin E/S ni reloj propio).
+
+    Devuelve (disponibilidad nueva, eventos [(tipo, texto)], fila para el registro de disponibilidad)."""
+    a = dict(prev or _avail_inicial(None))
+    a["recent"] = list(a.get("recent") or [])
+    old = a.get("state") or "desconocido"
+    raw = str(chk.get("state") or "error")
+    ev: list[tuple[str, str]] = []
+    if raw == "online":
+        a["oks"], a["fails"] = int(a.get("oks") or 0) + 1, 0
+        a["recent"] = (a["recent"] + [1])[-WINDOW:]
+        if old in ("desconectado", "recuperando"):
+            if a["oks"] >= RECOVER_OK:
+                new = "recuperado"
+                a["recovered_at"] = now
+                fuera = round(now - a["down_since"], 1) if isinstance(a.get("down_since"), (int, float)) else None
+                ev.append(("recuperado", f"Recuperación confirmada: {a['oks']} comprobaciones correctas seguidas"
+                                         + (f" tras {fuera:g} s sin respuesta" if fuera is not None else "")
+                                         + f" ({chk.get('rtt_ms')} ms)"))
+                a["down_since"] = None
+            else:
+                new = "recuperando"
+        elif old == "recuperado" and now - float(a.get("recovered_at") or now) < RECOVERED_SHOW_S:
+            new = "recuperado"
+        elif a["recent"].count(0) >= DEGRADED_RECENT:
+            new = "degradado"
+        else:
+            new = "disponible"
+        if old == "rechazado":
+            ev.append(("cambio", "El nodo vuelve a aceptar la credencial y su identidad coincide"))
+    elif raw in REJECTED:
+        a["oks"] = a["fails"] = 0
+        new = "rechazado"
+        if old != "rechazado":
+            ev.append(("cambio", f"El nodo respondió pero rechaza la comprobación ({raw}): {str(chk.get('detail'))[:100]}"))
+    else:                                           # offline / error: fallo de conectividad
+        a["fails"], a["oks"] = int(a.get("fails") or 0) + 1, 0
+        a["recent"] = (a["recent"] + [0])[-WINDOW:]
+        a["last_failure"] = {"at": chk.get("ts") if isinstance(chk.get("ts"), (int, float)) else now,
+                             "code": chk.get("error_code") or raw, "call": chk.get("failed_call"),
+                             "phase": chk.get("failed_phase"), "after_ms": chk.get("failed_after_ms")}
+        if a["fails"] == 1 and old not in ("desconectado", "recuperando"):
+            a["down_since"] = a["last_failure"]["at"]
+        if old in ("desconectado", "recuperando"):
+            new = "desconectado"                    # sigue (o vuelve a estar) caído: sin evento nuevo
+            if old == "recuperando":
+                a["fails"] = max(a["fails"], OFFLINE_AFTER)
+        elif a["fails"] >= OFFLINE_AFTER:
+            new = "desconectado"
+            ev.append(("desconexion", f"Sin respuesta en {a['fails']} comprobaciones seguidas: el nodo se considera "
+                                      f"desconectado ({str(chk.get('detail'))[:80]})"))
+        else:
+            new = "degradado"
+            if a["fails"] == 1:
+                donde = f" en {chk['failed_call']}" if chk.get("failed_call") else ""
+                fase = {"connect": " al conectar", "read": " esperando la respuesta"}.get(chk.get("failed_phase"), "")
+                ev.append(("fallo_puntual", f"Una comprobación falló{donde}{fase} ({str(chk.get('detail'))[:80]}). "
+                                            f"No es una desconexión: se confirma con {OFFLINE_AFTER - 1} más"))
+    if new != old or a.get("since") is None:
+        a["since"] = now
+    a["state"] = new
+    row = {"ts": round(now, 3), "node_id": chk.get("node_id"), "check": raw, "availability": new, "from": old,
+           "fails": a["fails"], "oks": a["oks"], "rtt_ms": chk.get("rtt_ms"),
+           "code": chk.get("error_code"), "call": chk.get("failed_call"), "phase": chk.get("failed_phase"),
+           "after_ms": chk.get("failed_after_ms")}
+    return a, ev, row
+
+
+def avail_publica(a: dict) -> dict:
+    """Lo que se publica de la disponibilidad (sin listas internas)."""
+    rec = a.get("recent") or []
+    return {"state": a.get("state") or "desconocido", "since": a.get("since"), "consecutive_failures": a.get("fails") or 0,
+            "consecutive_ok": a.get("oks") or 0, "recent_checks": len(rec), "recent_failures": rec.count(0),
+            "down_since": a.get("down_since"), "recovered_at": a.get("recovered_at"), "last_failure": a.get("last_failure"),
+            "thresholds": {"offline_after": OFFLINE_AFTER, "recover_ok": RECOVER_OK, "window": WINDOW,
+                           "degraded_recent": DEGRADED_RECENT}}
+
+
 class Publicador:
     def __init__(self, co, datos: str, clock: Callable[[], float] = time.time, pid: Optional[int] = None,
                  read_secret: Optional[Callable[[str], str]] = None):
@@ -81,6 +189,7 @@ class Publicador:
         self.events: list[dict] = self.cfg.setdefault("events", [])
         self.history_path = os.path.join(datos, HISTORY_FILE)
         self.history: list[dict] = self._load_history_tail()
+        self.avail_path = os.path.join(datos, AVAIL_FILE)
         self._pause_all_on_start()
         self._next_check = 0.0
         self.tick_at = clock()
@@ -127,6 +236,21 @@ class Publicador:
                 os.replace(tmp, self.history_path)
         except OSError:
             pass
+
+    def _append_avail(self, row: dict) -> None:
+        """Registro de CADA comprobación fallida y de cada cambio de disponibilidad (no se resume ni se suaviza)."""
+        try:
+            with open(self.avail_path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(row, ensure_ascii=False) + chr(10))
+            if os.path.getsize(self.avail_path) > 2_000_000:
+                with open(self.avail_path, encoding="utf-8") as fh:
+                    lines = fh.readlines()
+                tmp = self.avail_path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    fh.writelines(lines[-HISTORY_KEEP:])
+                os.replace(tmp, self.avail_path)
+        except OSError as e:
+            self._error(e)
 
     def _ingest(self, nid: str, results: list[dict]) -> None:
         """Pasa al historial SOLO lo que no estaba: la marca (ts, seq) del último resultado visto por nodo se guarda en la
@@ -276,26 +400,38 @@ class Publicador:
     # ------------------------------------------------------------------------------------------ comprobación y consultas
     def _absorb(self, nid: str, chk: dict) -> None:
         cn = self._node_cfg(nid)
-        # el estado anterior sobrevive a un reinicio del publicador: no se repite un evento que ya consta
-        old = (self.nodes.get(nid) or {}).get("state") or cn.get("last_state")
+        # la disponibilidad sobrevive a un reinicio del publicador: no se repite un evento que ya consta
+        prev_raw = cn.get("last_state")
+        prev = cn.get("availability") or _avail_inicial(prev_raw)
+        now = self.clock()
+        a, eventos, row = clasificar(prev, chk, now)
         new = chk["state"]
-        cn["last_state"] = new
+        cn["last_state"], cn["availability"] = new, a
+        if new != "online" or a["state"] != prev.get("state"):
+            self._append_avail(row)
+        for kind, text in eventos:
+            self._event(nid, kind, text)
+        old_node = self.nodes.get(nid) or {}
+        old_raw = old_node.get("state") or prev_raw
         node = {"state": new, "rtt_ms": chk.get("rtt_ms"), "detail": chk.get("detail") or "", "checked_at": chk.get("ts"),
-                "version": chk.get("version"), "hostname": chk.get("hostname"), "targets": chk.get("targets") or [],
-                "cooling_down": chk.get("cooling_down") or {}, "interfaces": chk.get("interfaces") or [],
+                "version": chk.get("version"), "hostname": chk.get("hostname"),
+                "targets": chk.get("targets") or [], "cooling_down": chk.get("cooling_down") or {},
+                "interfaces": chk.get("interfaces") or [],
+                # medición de adaptadores del agente (None = agente anterior que no la informa, o nodo sin respuesta)
+                "interfaces_meta": chk.get("interfaces_meta"),
                 "egress_configured": chk.get("egress_check_configured"),
-                "since": ((self.nodes.get(nid) or {}).get("since") or cn.get("since")) if old == new else self.clock()}
+                "availability": avail_publica(a),
+                "since": (old_node.get("since") or cn.get("since")) if old_raw == new else now}
         cn["since"] = node["since"]
-        if old is not None and old != new:
-            if new == "online":
-                self._event(nid, "recuperado", f"El nodo volvió ({old} → online, {chk.get('rtt_ms')} ms)")
-            elif old == "online":
-                self._event(nid, "desconexion", f"El nodo dejó de estar disponible ({new}): {str(chk.get('detail'))[:100]}")
-            else:
-                self._event(nid, "cambio", f"{old} → {new}")
-        elif old is None and new != "online":
-            self._event(nid, "desconexion", f"Sin respuesta al comprobar ({new})")
         self.nodes[nid] = node
+
+    def needs_confirmation(self) -> bool:
+        """¿Hay algún nodo con un fallo sin confirmar o una recuperación en curso? Entonces se comprueba antes."""
+        for c in (self.cfg.get("nodes") or {}).values():
+            a = c.get("availability") or {}
+            if a.get("state") == "recuperando" or (0 < int(a.get("fails") or 0) < OFFLINE_AFTER):
+                return True
+        return False
 
     def check_all(self) -> None:
         for n in self.co.registry.list():
@@ -323,8 +459,9 @@ class Publicador:
         now = self.clock()
         for nid, c in list((self.cfg.get("nodes") or {}).items()):
             node = self.nodes.get(nid) or {}
-            if not c.get("queries") or node.get("state") != "online":
-                continue                                          # pausadas, o el nodo no está: no se consulta
+            if not c.get("queries") or node.get("state") != "online" or \
+                    (c.get("availability") or {}).get("state") == "recuperando":
+                continue                                          # pausadas, el nodo no está o su vuelta no está confirmada
             if now < float(c.get("next_run") or 0):
                 continue
             iv = max(QUERY_MIN_S, float(c.get("interval_s") or QUERY_DEFAULT_S))
@@ -377,7 +514,9 @@ class Publicador:
                 "state": d.get("state") or "desconocido", "rtt_ms": d.get("rtt_ms"), "version": d.get("version"),
                 "detail": d.get("detail") or "", "checked_at": d.get("checked_at"), "since": d.get("since"),
                 "targets": d.get("targets") or [], "cooling_down": d.get("cooling_down") or {},
-                "interfaces": d.get("interfaces") or [], "recent": self.recent.get(nid, []),
+                "interfaces": d.get("interfaces") or [], "interfaces_meta": d.get("interfaces_meta"),
+                "availability": d.get("availability") or avail_publica(c.get("availability") or _avail_inicial(c.get("last_state"))),
+                "recent": self.recent.get(nid, []),
                 "egress_verified": any(r.get("egress_verified") for r in self.recent.get(nid, [])),
                 "egress_note": "" if any(r.get("egress_verified") for r in self.recent.get(nid, [])) else
                 ("Sin servidor propio que informe la IP de salida." if not d.get("egress_configured") else
@@ -400,7 +539,7 @@ class Publicador:
             self.process_orders()
             if now >= self._next_check:
                 self.check_all()
-                self._next_check = now + CHECK_S
+                self._next_check = now + (RECHECK_S if self.needs_confirmation() else CHECK_S)
             self.run_queries()
             self._save()
         except Exception as e:  # noqa: BLE001 - nunca se cae por un nodo

@@ -197,6 +197,58 @@ def pending_orders(data_dir: str, now: float) -> list[dict]:
     return out[:20]
 
 
+AVAIL_STATES = ("disponible", "degradado", "desconectado", "recuperando", "recuperado", "rechazado", "desconocido")
+IFACE_STATES = ("pending", "fresh", "stale", "expired", "disabled")
+_LEGACY_AVAIL = {"online": "disponible", "offline": "sin_confirmar", "error": "sin_confirmar",
+                 "unauthorized": "rechazado", "mismatch": "rechazado", "locked": "rechazado"}
+
+
+def _num(v: Any) -> Optional[float]:
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _availability(n: dict, antigua: bool) -> dict[str, Any]:
+    """Disponibilidad que se muestra. ``display``: la de la clasificación del publicador; ``sin_actualizar`` si la
+    información es antigua; con un publicador ANTERIOR (sin clasificación) se deduce del estado bruto y un fallo queda
+    como ``sin_confirmar`` (nunca como «desconectado», que exige varios fallos seguidos)."""
+    a = n.get("availability") if isinstance(n.get("availability"), dict) else None
+    if a is None:
+        st = _LEGACY_AVAIL.get(str(n.get("state") or ""), "desconocido")
+        return {"display": "sin_actualizar" if antigua else st, "state": st, "classified": False}
+    st = a.get("state") if a.get("state") in AVAIL_STATES else "desconocido"
+    lf = a.get("last_failure") if isinstance(a.get("last_failure"), dict) else None
+    return {"display": "sin_actualizar" if antigua else st, "state": st, "classified": True, "since": _num(a.get("since")),
+            "consecutive_failures": int(_num(a.get("consecutive_failures")) or 0),
+            "consecutive_ok": int(_num(a.get("consecutive_ok")) or 0),
+            "recent_checks": int(_num(a.get("recent_checks")) or 0), "recent_failures": int(_num(a.get("recent_failures")) or 0),
+            "down_since": _num(a.get("down_since")), "recovered_at": _num(a.get("recovered_at")),
+            "last_failure": {"at": _num(lf.get("at")), "code": str(lf.get("code") or "")[:30] or None,
+                             "call": lf.get("call") if lf.get("call") in ("/ping", "/info") else None,
+                             "phase": lf.get("phase") if lf.get("phase") in ("connect", "read") else None,
+                             "after_ms": _num(lf.get("after_ms"))} if lf else None}
+
+
+def _adapters(n: dict, checked: Optional[float], now: float) -> dict[str, Any]:
+    """Antigüedad de la medición de adaptadores del nodo, recalculada a «ahora» con la edad que dio el agente al
+    comprobar (relojes de cada equipo por separado: no se comparan horas de dos máquinas). ``no_informado``: agente
+    anterior o nodo sin respuesta en la última comprobación."""
+    m = n.get("interfaces_meta") if isinstance(n.get("interfaces_meta"), dict) else None
+    if m is None:
+        return {"state": "no_informado", "age_s": None}
+    st = m.get("state") if m.get("state") in IFACE_STATES else "desconocido"
+    age = _num(m.get("age_s"))
+    if age is not None and checked is not None:
+        age = round(age + max(0.0, now - checked), 1)
+    max_age, stale_after = _num(m.get("max_age_s")), _num(m.get("stale_after_s"))
+    if age is not None and st in ("fresh", "stale"):
+        if max_age is not None and age > max_age:
+            st = "expired"
+        elif stale_after is not None and age > stale_after:
+            st = "stale"
+    return {"state": st, "age_s": age, "max_age_s": max_age, "refreshing": bool(m.get("refreshing")),
+            "last_error": str(m.get("last_error"))[:40] if m.get("last_error") else None}
+
+
 def view(data_dir: str, now: float) -> dict[str, Any]:
     """Todo lo que muestra la sección de nodos remotos. Lista blanca de campos; nada de credenciales."""
     doc = _status(data_dir)
@@ -230,6 +282,7 @@ def view(data_dir: str, now: float) -> dict[str, Any]:
             "interfaces": [{"name": str(i.get("name"))[:60], "kind": str(i.get("kind"))[:12],
                             "ips": [str(x)[:45] for x in (i.get("ips") or [])][:4], "gateway": i.get("gateway")}
                            for i in (n.get("interfaces") or []) if isinstance(i, dict)][:12],
+            "availability": _availability(n, antigua), "adapters": _adapters(n, checked, now),
             "egress_verified": bool(n.get("egress_verified")), "egress_note": str(n.get("egress_note") or "")[:200],
             "queries": {"active": bool(q.get("active")), "interval_s": q.get("interval_s"),
                         "paused_reason": str(q.get("paused_reason") or "")[:200] or None,
@@ -276,7 +329,10 @@ def status_view(data_dir: str, now: float) -> dict[str, Any]:
               "rtt_ms": n["rtt_ms"], "since": n["since"], "targets": n["targets"],
               "cooling_down": sorted(n["cooling_down"]),
               "queries": {k: n["queries"][k] for k in ("active", "interval_s", "paused_reason", "paused_by_restriction", "last_run_at", "runs")},
-              "egress_verified": n["egress_verified"]} for n in v["nodes"]]
+              "egress_verified": n["egress_verified"],
+              # E22: disponibilidad clasificada y antigüedad de la medición de adaptadores (sin nombres ni IP)
+              "availability": n["availability"], "adapters": {k: n["adapters"].get(k) for k in ("state", "age_s", "max_age_s")}}
+             for n in v["nodes"]]
     hist = [{k: h[k] for k in ("ts", "node_id", "node_name", "target", "kind", "outcome", "http_status", "total_ms", "origin")}
             for h in v["history"]]
     return {"schema": "cauce.remote-nodes/1", "configured": True, "publisher": v["publisher"]["state"], "stale": v["stale"],

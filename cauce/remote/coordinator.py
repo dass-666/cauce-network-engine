@@ -138,15 +138,20 @@ class NodeClient:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
         t0 = time.perf_counter()
+        phase = "connect"            # en qué fase falló: al conectar (red/ruta) o esperando la respuesta (nodo/ruta lenta)
         try:
             try:
+                hc.connect()
+                phase = "read"
                 hc.request(method, NODE_PREFIX + path, body=data, headers=headers)
                 r = hc.getresponse()
                 raw = r.read(MAX_RESPONSE + 1)
             except (socket.timeout, TimeoutError) as e:
-                raise CoordinatorError("node_timeout", "El nodo no respondió a tiempo") from e
+                raise CoordinatorError("node_timeout", "El nodo no respondió a tiempo", None,
+                                       {"phase": phase, "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1)}) from e
             except (OSError, http.client.HTTPException) as e:
-                raise CoordinatorError("node_unreachable", f"No se pudo hablar con el nodo: {e.__class__.__name__}") from e
+                raise CoordinatorError("node_unreachable", f"No se pudo hablar con el nodo: {e.__class__.__name__}", None,
+                                       {"phase": phase, "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1)}) from e
         finally:
             hc.close()
         rtt = round((time.perf_counter() - t0) * 1000, 2)
@@ -163,6 +168,18 @@ class NodeClient:
         if not isinstance(payload, dict):
             raise CoordinatorError("bad_response", "Respuesta inesperada del nodo", r.status)
         return payload, rtt
+
+
+def _iface_meta(m: Any) -> Optional[dict[str, Any]]:
+    """Antigüedad de la medición de adaptadores del nodo (lista blanca de campos; sin texto de error)."""
+    if not isinstance(m, dict):
+        return None
+    num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else None  # noqa: E731
+    state = m.get("state") if m.get("state") in ("pending", "fresh", "stale", "expired", "disabled") else "unknown"
+    return {"state": state, "measured_at": num(m.get("measured_at")), "age_s": num(m.get("age_s")),
+            "stale_after_s": num(m.get("stale_after_s")), "max_age_s": num(m.get("max_age_s")),
+            "refreshing": bool(m.get("refreshing")),
+            "last_error": str(m["last_error"])[:40] if m.get("last_error") else None}
 
 
 class Coordinator:
@@ -186,12 +203,14 @@ class Coordinator:
         n = self.registry.get(node_id)
         rec: dict[str, Any] = {"ts": round(time.time(), 3), "node_id": node_id, "url": n["url"], "state": "offline",
                                "rtt_ms": None, "detail": "", "version": None, "targets": [], "cooling_down": {}}
+        call = "/ping"
         try:
             c = self._client(node_id, timeout=10.0)
             ping, rtt = c.call("GET", "/ping", auth=False)
             if ping.get("service") != SERVICE:
                 raise CoordinatorError("bad_response", "En esa dirección responde otro servicio")
             rec["rtt_ms"] = rtt
+            call = "/info"
             info, rtt2 = c.call("GET", "/info")
             rec["rtt_ms"] = min(rtt, rtt2)
             if info.get("node_id") != node_id:
@@ -200,12 +219,15 @@ class Coordinator:
                 rec.update(state="online", version=info.get("version"), targets=sorted(info.get("targets", {})),
                            cooling_down=info.get("cooling_down", {}), hostname=info.get("hostname"),
                            egress_check_configured=info.get("egress_check_configured"),
-                           interfaces=info.get("interfaces"), last_seq=info.get("last_seq"), info=info)
+                           interfaces=info.get("interfaces"), last_seq=info.get("last_seq"), info=info,
+                           # agentes anteriores no lo devuelven: None = «no informado», nunca «medición actual»
+                           interfaces_meta=_iface_meta(info.get("interfaces_meta")))
         except CoordinatorError as e:
             state = {"node_unreachable": "offline", "node_timeout": "offline", "unauthorized": "unauthorized",
                      "token_revoked": "unauthorized", "peer_not_allowed": "unauthorized",
                      "credentials_locked": "locked"}.get(e.code, "error")
-            rec.update(state=state, detail=f"{e.code}: {e.message}")
+            rec.update(state=state, detail=f"{e.code}: {e.message}", error_code=e.code, failed_call=call,
+                       failed_phase=e.extra.get("phase"), failed_after_ms=e.extra.get("elapsed_ms"))
         self._append(self._health, {k: v for k, v in rec.items() if k not in ("info", "interfaces")})
         self.audit.record("remote.check", f"Nodo {node_id}: {rec['state']}", node_id=node_id, state=rec["state"], rtt_ms=rec["rtt_ms"])
         return rec
