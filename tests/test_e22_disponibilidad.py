@@ -262,7 +262,10 @@ class CoordinadorDetalleTest(unittest.TestCase):
         s.close()                                                     # puerto cerrado: falla al conectar
         with self.assertRaises(CoordinatorError) as e:
             NodeClient(f"http://127.0.0.1:{port}", "t", timeout=0.3).call("GET", "/ping", auth=False)
-        self.assertEqual((e.exception.code, e.exception.extra["phase"]), ("node_unreachable", "connect"))
+        # Linux rechaza la conexión (node_unreachable); Windows deja que agote el tiempo (node_timeout). En los dos
+        # casos lo que importa aquí es que el fallo se atribuye a la fase de conexión, no a la espera de respuesta.
+        self.assertIn(e.exception.code, ("node_unreachable", "node_timeout"))
+        self.assertEqual(e.exception.extra["phase"], "connect")
 
     def test_check_real_informa_la_medicion_de_adaptadores_y_la_llamada_fallida(self):
         tmp = tempfile.mkdtemp(prefix="cauce-e22-")
@@ -285,7 +288,8 @@ class CoordinadorDetalleTest(unittest.TestCase):
         self.assertEqual((rec["state"], rec["failed_call"], rec["failed_phase"]), ("offline", "/ping", "connect"))
         with open(os.path.join(tmp, "msi", "health.jsonl"), encoding="utf-8") as fh:
             last = json.loads(fh.readlines()[-1])
-        self.assertEqual((last["failed_call"], last["error_code"]), ("/ping", "node_unreachable"))
+        self.assertEqual(last["failed_call"], "/ping")
+        self.assertIn(last["error_code"], ("node_unreachable", "node_timeout"))      # Windows: timeout (ver arriba)
 
 
 if __name__ == "__main__":
