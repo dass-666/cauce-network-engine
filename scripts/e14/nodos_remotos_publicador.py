@@ -37,6 +37,8 @@ VERSION = "1"
 CHECK_S = 30.0
 RECHECK_S = 10.0             # tras un fallo (o durante una recuperación) se confirma antes
 TICK_S = 2.0
+REPLACE_INTENTOS = 10           # E25: reintentos de os.replace con el destino abierto por otro proceso (Windows)
+REPLACE_PAUSA_S = 0.1
 # Disponibilidad (ver ``clasificar``). Con RECHECK_S = 10 y el timeout de 10 s del coordinador, una desconexión real
 # se declara unos 50 s después del primer fallo; un corte de red de 2-6 s (los del 03-12) queda en «fallo puntual».
 OFFLINE_AFTER = 3            # fallos de conectividad SEGUIDOS para declarar «desconectado»
@@ -290,7 +292,17 @@ class Publicador:
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(doc, fh, ensure_ascii=False)
-        os.replace(tmp, path)
+        # E25: en Windows, os.replace falla con «Acceso denegado» (WinError 5) mientras otro proceso tiene abierto el
+        # destino (Network Engine o Monitor leyéndolo). Es momentáneo: se reintenta un poco antes de rendirse. El 04-12
+        # ese error sin reintento tumbó el publicador de E14 y los nodos quedaron «sin actualizar».
+        for intento in range(REPLACE_INTENTOS):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if intento == REPLACE_INTENTOS - 1:
+                    raise
+                time.sleep(REPLACE_PAUSA_S)
 
     def _node_cfg(self, nid: str) -> dict:
         return self.cfg.setdefault("nodes", {}).setdefault(nid, {"name": "", "queries": False, "interval_s": QUERY_DEFAULT_S})
@@ -413,6 +425,13 @@ class Publicador:
             self._event(nid, kind, text)
         old_node = self.nodes.get(nid) or {}
         old_raw = old_node.get("state") or prev_raw
+        # E25: hora (de ESTE equipo) a la que arrancó el proceso del agente = hora de la comprobación − tiempo que el
+        # agente dice llevar vivo (``uptime_s`` de su /info, relativo a su propio reloj: no se comparan horas de dos
+        # equipos). Solo con respuesta del agente; sin ella se conserva la última conocida.
+        up = ((chk.get("info") or {}).get("uptime_s") if isinstance(chk.get("info"), dict) else None) \
+            if new == "online" else None
+        arranque = (round(float(chk.get("ts") or now) - float(up), 1)
+                    if isinstance(up, (int, float)) and not isinstance(up, bool) and up >= 0 else old_node.get("agent_started_at"))
         node = {"state": new, "rtt_ms": chk.get("rtt_ms"), "detail": chk.get("detail") or "", "checked_at": chk.get("ts"),
                 "version": chk.get("version"), "hostname": chk.get("hostname"),
                 "targets": chk.get("targets") or [], "cooling_down": chk.get("cooling_down") or {},
@@ -420,7 +439,7 @@ class Publicador:
                 # medición de adaptadores del agente (None = agente anterior que no la informa, o nodo sin respuesta)
                 "interfaces_meta": chk.get("interfaces_meta"),
                 "egress_configured": chk.get("egress_check_configured"),
-                "availability": avail_publica(a),
+                "availability": avail_publica(a), "agent_started_at": arranque,
                 "since": (old_node.get("since") or cn.get("since")) if old_raw == new else now}
         cn["since"] = node["since"]
         self.nodes[nid] = node
@@ -513,6 +532,7 @@ class Publicador:
                 "id": nid, "name": c.get("name") or "", "hostname": d.get("hostname"), "address": n["url"].split("//", 1)[-1],
                 "state": d.get("state") or "desconocido", "rtt_ms": d.get("rtt_ms"), "version": d.get("version"),
                 "detail": d.get("detail") or "", "checked_at": d.get("checked_at"), "since": d.get("since"),
+                "agent_started_at": d.get("agent_started_at"),
                 "targets": d.get("targets") or [], "cooling_down": d.get("cooling_down") or {},
                 "interfaces": d.get("interfaces") or [], "interfaces_meta": d.get("interfaces_meta"),
                 "availability": d.get("availability") or avail_publica(c.get("availability") or _avail_inicial(c.get("last_state"))),
@@ -544,7 +564,10 @@ class Publicador:
             self._save()
         except Exception as e:  # noqa: BLE001 - nunca se cae por un nodo
             self._error(e)
-        self.publish()
+        try:
+            self.publish()
+        except OSError as e:          # E25: un archivo bloqueado no para al publicador; se publica en la siguiente vuelta
+            self._error(e)
 
 
 def main(argv: Optional[list[str]] = None) -> int:
