@@ -1,15 +1,15 @@
 {
-  "_nota": "Combinación E23 (candidata integrada, LABORATORIO). Carpeta %USERPROFILE%\\cauce-lab-e14. Mismos puertos que E13/E14: no corren a la vez. Actualiza E14 con ACTUALIZAR_CANDIDATA (reversible); ver docs/ACTUALIZACION_E14.md.",
+  "_nota": "Combinación E24 (candidata DEFINITIVA, LABORATORIO): NE main c2f56cf (#24) + manifiesto, Monitor master 4bac80a (#26), Forms 1306e2a, coordinador 5c44077. Carpeta %USERPROFILE%\\cauce-lab-e14. Mismos puertos que E13/E14: no corren a la vez. Actualiza E14 con ACTUALIZAR_CANDIDATA (reversible); ver docs/ACTUALIZACION_E14.md.",
   "network_engine": {
     "version": "0.2.0.dev0",
     "rama": "claude/project-thread-udqds5"
   },
   "monitor": {
     "repo": "dass-666/cauce-monitor-engine",
-    "commit": "5450f271ae83d3b552d0f2fbb0a9f883c1f87259",
+    "commit": "4bac80ac0dcbb80510e42b76c56481e2ef666fce",
     "rama": "master",
     "version": "2.2.2-dev",
-    "_nota": "E23: master con #23 (calendario lab, prueba con cupo) y #25 (Jornada: disponibilidad clasificada y antigüedad de la medición de adaptadores). Contiene todo lo de E14 (0e751dd)."
+    "_nota": "E24: master con #26 (folio declarado pendiente de verificación; prueba de jornada que ya no deja un Supervisor vivo). E23: master con #23 (calendario lab, prueba con cupo) y #25 (Jornada: disponibilidad clasificada y antigüedad de la medición de adaptadores). Contiene todo lo de E14 (0e751dd)."
   },
   "forms": {
     "repo": "dass-666/CAUCE-UNIVERSAL-CONEXION",
