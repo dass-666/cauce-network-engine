@@ -17,6 +17,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -25,6 +26,7 @@ HOME = Path(os.environ.get("USERPROFILE") or Path.home())
 LAB = Path(os.environ.get("CAUCE_E14_LAB") or HOME / "cauce-lab-e14")
 COORD = Path(os.environ.get("CAUCE_NODOS_COORDINADOR") or LAB / "nodos-coordinador")   # componente instalado por E14
 RES: list[tuple[str, str, str]] = []
+NE = "http://127.0.0.1:9380"
 
 
 def ver(estado: str, nombre: str, detalle: str = "") -> None:
@@ -70,11 +72,26 @@ def main() -> int:
     for k, nombre in (("monitor", "Monitor"), ("forms", "Forms")):
         ver("OK" if inst[k] == vers[k]["commit"] else "FALLA", f"{nombre} instalado = versiones_e14.json", inst[k][:7])
     for repo, k in (("cauce-network-engine", "network_engine"), ("Cauce-monitor-engine", "monitor"), ("CAUCE-UNIVERSAL-CONEXION", "forms")):
-        rama = "claude/project-thread-ftl439"
-        out = git(["ls-remote", f"https://github.com/dass-666/{repo}.git", rama], AQUI)
-        ver("OK" if out.startswith(inst[k]) else "FALLA", f"{repo}@{rama} publicado = instalado", (out.split() or ["?"])[0][:7])
+        # E24: cada componente se comprueba contra la rama que declara versiones_e14.json (antes se buscaba siempre
+        # claude/project-thread-ftl439, que ya no es la de Monitor ni la de Network Engine). Basta con que el commit
+        # instalado esté publicado DENTRO de esa rama (idéntico o anterior a su punta): la rama puede avanzar después.
+        rama = (vers.get(k) or {}).get("rama") or "?"
+        st, cmp_ = http(f"https://api.github.com/repos/dass-666/{repo}/compare/{urllib.parse.quote(rama, safe='')}...{inst[k]}")
+        if st == 200 and isinstance(cmp_, dict):
+            ver("OK" if cmp_.get("status") in ("identical", "behind") else "FALLA",
+                f"{repo}: el commit instalado está publicado en {rama}", f"{inst[k][:7]} ({cmp_.get('status')})")
+        else:
+            ver("AVISO", f"{repo}: no se pudo consultar GitHub para {rama}", str(st))
 
     print("2. Motores y versiones")
+    # E24: puertos de ESTA instalación (base de versiones_e14.json + desplazamiento), no los de E14 fijos: así la
+    # comprobación sirve también para una instalación nueva aislada (+400).
+    desp = int(os.environ.get("CAUCE_E10_DESPLAZAMIENTO") or 500)
+    pb = vers.get("puertos") or {}
+    global NE
+    NE = f"http://127.0.0.1:{int(pb.get('network_engine', 8880)) + desp}"
+    MON = f"http://127.0.0.1:{int(pb.get('monitor', 8100)) + desp}"
+    FRM = f"http://127.0.0.1:{int(pb.get('forms', 8865)) + desp}"
     tok = None
     try:
         from cauce.secrets_store import read_secret
@@ -83,17 +100,17 @@ def main() -> int:
     except Exception as e:  # noqa: BLE001
         ver("FALLA", "credenciales locales de Network Engine", type(e).__name__)
         return 1
-    st, ping = http("http://127.0.0.1:9380/api/v1/ping")
+    st, ping = http(f"{NE}/api/v1/ping")
     ver("OK" if st == 200 and ping["version"] == vers["network_engine"]["version"] else "FALLA", "Network Engine responde con la versión esperada",
         f"{ping.get('version') if isinstance(ping, dict) else ping} (esperada {vers['network_engine']['version']})")
-    st, d = http("http://127.0.0.1:9380/api/v1/diagnostics", tok)
+    st, d = http(f"{NE}/api/v1/diagnostics", tok)
     modo = d.get("mode") if st == 200 else "?"
     ver("OK", f"modo de red: {modo}", "«simulated» = enlaces ficticios; «real» = mide este equipo")
     clave = estado["monitor_admin"]
-    st, lg = http("http://127.0.0.1:8600/api/auth/login", None, "POST", {"username": "admin", "password": clave})
+    st, lg = http(f"{MON}/api/auth/login", None, "POST", {"username": "admin", "password": clave})
     mt = lg.get("token") if st == 200 else None
     if mt:
-        st, r = http("http://127.0.0.1:8600/api/cauce/resumen", mt)
+        st, r = http(f"{MON}/api/cauce/resumen", mt)
         mv = (r.get("monitor") or {}).get("version") if st == 200 else None
         ver("OK" if mv == vers["monitor"]["version"] else "FALLA", "Monitor responde con la versión esperada", f"{mv} (esperada {vers['monitor']['version']})")
     else:
@@ -105,31 +122,31 @@ def main() -> int:
     except OSError:
         pass
     ver("OK" if fv == vers["forms"]["version"] else "FALLA", "Forms instalado con la versión esperada", f"{fv} (esperada {vers['forms']['version']})")
-    st, _ = http("http://127.0.0.1:9365/")
+    st, _ = http(f"{FRM}/")
     ver("OK" if st in (200, 401, 403) else "FALLA", "Forms (puesto) escucha en su puerto", str(st))
 
     print("3. Contratos entre motores")
-    st, c = http("http://127.0.0.1:9380/api/v1/status/connectivity", rd)
+    st, c = http(f"{NE}/api/v1/status/connectivity", rd)
     ver("OK" if st == 200 and "recovery" in c and "phase" in c["recovery"] else "FALLA", "Monitor→NE: /status/connectivity con «recovery» (permiso read)")
-    st, c = http("http://127.0.0.1:9380/api/v1/status/continuity", rd)
+    st, c = http(f"{NE}/api/v1/status/continuity", rd)
     ver("OK" if st == 200 and c.get("schema") == "cauce.continuity/1" else "FALLA", "Monitor→NE: /status/continuity (read)")
-    st, nodos = http("http://127.0.0.1:9380/api/v1/status/remote-nodes", rd)
+    st, nodos = http(f"{NE}/api/v1/status/remote-nodes", rd)
     ver("OK" if st == 200 and nodos.get("schema") == "cauce.remote-nodes/1" else "FALLA", "Monitor→NE: /status/remote-nodes (read)")
-    st, c = http("http://127.0.0.1:9380/api/v1/management", rd)
+    st, c = http(f"{NE}/api/v1/management", rd)
     ver("OK" if st == 403 else "FALLA", "la credencial read NO llega a la pantalla de administración (403)", str(st))
     if mt:
         for ruta, nombre in (("/api/red/continuidad", "Monitor: /api/red/continuidad"), ("/api/red/nodos", "Monitor: /api/red/nodos")):
-            st, r = http("http://127.0.0.1:8600" + ruta, mt)
+            st, r = http(MON + ruta, mt)
             ver("OK" if st == 200 and r.get("motor_responde") else "FALLA", nombre + " (lee de Network Engine)", str(st))
-        st, p = http("http://127.0.0.1:8600/api/forms-puesto/seguro", mt)
+        st, p = http(f"{MON}/api/forms-puesto/seguro", mt)
         red = (p or {}).get("red") if st == 200 else None
         ver("OK" if red and red.get("credencial") == "entregada" else "AVISO", "Monitor→Forms: credencial temporal del motor entregada al puesto aislado",
             str(red.get("credencial") if red else st))
-    st, m = http("http://127.0.0.1:9380/api/v1/management", tok)
+    st, m = http(f"{NE}/api/v1/management", tok)
     ses = (m.get("operations") or {}).get("sessions", []) if st == 200 else []
     ver("OK" if ses else "AVISO", "Forms→NE: sesión del puesto registrada", ", ".join(f"{x['label']} ({x['owner']})" for x in ses) or "sin sesión (¿puesto aislado cerrado?)")
     if ses:
-        st, sv = http(f"http://127.0.0.1:9380/api/v1/sessions/{ses[0]['id']}", tok)
+        st, sv = http(f"{NE}/api/v1/sessions/{ses[0]['id']}", tok)
         g = (sv or {}).get("network_gate") if st == 200 else None
         ver("OK" if isinstance(g, dict) and "external_sends_allowed" in g else "FALLA", "Forms↔NE: la vista de la sesión lleva «network_gate»",
             f"permite envíos externos: {g.get('external_sends_allowed')} ({g.get('code')})" if g else str(st))
@@ -152,13 +169,20 @@ def main() -> int:
     ver("OK" if pub == "activo" else "AVISO", "publicador de nodos activo", str(pub))
 
     print("5. Valores por omisión seguros")
-    st, cont = http("http://127.0.0.1:9380/api/v1/continuity", tok)
+    st, cont = http(f"{NE}/api/v1/continuity", tok)
     ver("OK" if st == 200 and not cont.get("activa") else "FALLA", "consultas de continuidad pausadas", str(cont.get("estado")) if st == 200 else str(st))
     activos = [n["id"] for n in (nodos or {}).get("nodes", []) if n["queries"]["active"]] if isinstance(nodos, dict) else []
     ver("OK" if not activos else "FALLA", "consultas automáticas de los nodos pausadas", ", ".join(activos) or "todas pausadas")
-    st, dg = http("http://127.0.0.1:9380/api/v1/diagnostics", tok)
-    ver("OK" if st == 200 and not dg.get("rotation_enabled") else "FALLA", "rotación de conexiones apagada", str(dg.get("rotation_enabled")))
-    ver("OK" if st == 200 and dg.get("global_routes_modified") is False else "FALLA", "el motor no modifica las rutas globales de Windows")
+    st, dg = http(f"{NE}/api/v1/diagnostics", tok)
+    dg = dg if st == 200 and isinstance(dg, dict) else {}
+    rot = dg.get("rotation_enabled")
+    if dg.get("mode") == "simulated":
+        # E24: con red SIMULADA el motor activa la rotación a propósito (engine.py: mode != "real"); solo mueve enlaces
+        # ficticios del simulador. Fuera del laboratorio simulado (modo real) tiene que estar apagada.
+        ver("OK", "rotación de conexiones: red simulada de laboratorio", f"rotation_enabled={rot} (solo enlaces ficticios)")
+    else:
+        ver("OK" if dg and rot is False else "FALLA", "rotación de conexiones apagada (modo real)", str(rot))
+    ver("OK" if dg.get("global_routes_modified") is False else "FALLA", "el motor no modifica las rutas globales de Windows")
 
     malos = [r for r in RES if r[0] == "FALLA"]
     avisos = [r for r in RES if r[0] == "AVISO"]
