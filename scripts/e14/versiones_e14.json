@@ -27,7 +27,7 @@
   "_puertos": "Base del laboratorio; E14 los desplaza +500 como E13 (Monitor 8600, Forms 9365, Network Engine 9380, portal propio 9370; proxy de salida 9399).",
   "coordinador_nodos": {
     "repo": "dass-666/cauce-network-engine",
-    "commit": "61f5bfa32e86ded1a09a33ab9e088c2498a89d3c",
+    "commit": "9c07ea3d258289615b9305fbcc58cac2322f1db3",
     "rama": "claude/e27-multinodo",
     "version": "0.2.0.dev0",
     "_nota": "E27.1: restricciones globales que fallan cerradas, límites declarados obligatorios, recuperación por lectura, solo supervisión sin domicilio. E27: coordinador y agente multiconexión (domicilios, cupos globales por servicio, operaciones inciertas). El publicador E27 necesita este coordinador; con el anterior (5c44077) funciona en modo reducido. E23: coordinador y agente definitivos (NE #23: disponibilidad clasificada, agente que atiende sin esperar a medir). E22: coordinador de nodos remotos (PR #19), instalado en nodos-coordinador con su commit exacto. Componente OPCIONAL: sin él Cauce funciona igual y la sección de nodos queda vacía. Sus datos viven en datos/nodos-coordinador (entran en el respaldo; credenciales cifradas con DPAPI)."
