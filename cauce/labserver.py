@@ -60,9 +60,13 @@ def check_bind(host: str, clave: str | None) -> None:
 
 
 class LabServer:
-    def __init__(self, host: str = "127.0.0.1", port: int = 8770, clock=time.time, clave: str | None = None):
+    def __init__(self, host: str = "127.0.0.1", port: int = 8770, clock=time.time, clave: str | None = None,
+                 permitidos: list[str] | None = None):
         check_bind(host, clave)
         self.clave = clave
+        # E24: lista opcional de IP de origen admitidas (p. ej. solo la IP de Tailscale de la MSI). Cualquier otra
+        # recibe el mismo 404 que una clave errónea, sin contar nada. Vacía o None = sin filtro (comportamiento previo).
+        self.permitidos = frozenset(str(ipaddress.ip_address(x)) for x in (permitidos or []))
         self._prefix = f"/{clave}" if clave else ""
         self.writes: dict[str, int] = {}
         self.beats: dict[str, list[tuple[float, int, str]]] = {}     # sid -> [(ts, n, ip)]
@@ -93,7 +97,9 @@ class LabServer:
                                      "client_ip": self.client_address[0]})
 
             def _autorizar(self) -> bool:
-                """Quita el prefijo /<clave>. Sin clave correcta: 404 y no se cuenta nada."""
+                """Quita el prefijo /<clave>. Sin clave correcta (o desde una IP no permitida): 404 y no se cuenta nada."""
+                if lab.permitidos and self.client_address[0] not in lab.permitidos:
+                    return self._rechazar()
                 if not lab._prefix:
                     return True
                 raw = self.path
@@ -102,6 +108,9 @@ class LabServer:
                 if hmac.compare_digest(pre.encode(), lab._prefix.encode()) and (rest == "" or rest[0] in "/?"):
                     self.path = rest if rest.startswith("/") else "/" + rest
                     return True
+                return self._rechazar()
+
+            def _rechazar(self) -> bool:
                 lab.rejected += 1
                 data = b'{"error":"not found"}'
                 self.send_response(404)

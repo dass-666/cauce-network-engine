@@ -1,15 +1,15 @@
 {
-  "_nota": "Combinación E14 (candidato instalable, LABORATORIO, sin fusionar). Carpeta %USERPROFILE%\\cauce-lab-e14. Mismos puertos que E13 (los fija el aislamiento firmado): no corren a la vez. No sustituye a E11, E12 ni E13.",
+  "_nota": "Combinación E23 (candidata integrada, LABORATORIO). Carpeta %USERPROFILE%\\cauce-lab-e14. Mismos puertos que E13/E14: no corren a la vez. Actualiza E14 con ACTUALIZAR_CANDIDATA (reversible); ver docs/ACTUALIZACION_E14.md.",
   "network_engine": {
     "version": "0.2.0.dev0",
-    "rama": "claude/project-thread-ftl439"
+    "rama": "claude/project-thread-udqds5"
   },
   "monitor": {
     "repo": "dass-666/cauce-monitor-engine",
-    "commit": "0e751dd0a8c9328431cfb589330b23c864f0d268",
-    "rama": "claude/project-thread-ftl439",
+    "commit": "5450f271ae83d3b552d0f2fbb0a9f883c1f87259",
+    "rama": "master",
     "version": "2.2.2-dev",
-    "_nota": "E14: puesto Forms aislado (puerta→lanzamiento), «Estado de Cauce», carrera diario/ancla, respaldo firmado, puesto Forms autenticado."
+    "_nota": "E23: master con #23 (calendario lab, prueba con cupo) y #25 (Jornada: disponibilidad clasificada y antigüedad de la medición de adaptadores). Contiene todo lo de E14 (0e751dd)."
   },
   "forms": {
     "repo": "dass-666/CAUCE-UNIVERSAL-CONEXION",
@@ -27,9 +27,9 @@
   "_puertos": "Base del laboratorio; E14 los desplaza +500 como E13 (Monitor 8600, Forms 9365, Network Engine 9380, portal propio 9370; proxy de salida 9399).",
   "coordinador_nodos": {
     "repo": "dass-666/cauce-network-engine",
-    "commit": "d233945a0fb06d5504abd0e1df2819bb18831446",
-    "rama": "claude/nodo-remoto-tailscale",
-    "version": "0.1.0",
-    "_nota": "E22: coordinador de nodos remotos (PR #19), instalado en nodos-coordinador con su commit exacto. Componente OPCIONAL: sin él Cauce funciona igual y la sección de nodos queda vacía. Sus datos viven en datos/nodos-coordinador (entran en el respaldo; credenciales cifradas con DPAPI)."
+    "commit": "5c44077b1287ed0ce5635dab8616db92a3c6cbfa",
+    "rama": "main",
+    "version": "0.2.0.dev0",
+    "_nota": "E23: coordinador y agente definitivos (NE #23: disponibilidad clasificada, agente que atiende sin esperar a medir). E22: coordinador de nodos remotos (PR #19), instalado en nodos-coordinador con su commit exacto. Componente OPCIONAL: sin él Cauce funciona igual y la sección de nodos queda vacía. Sus datos viven en datos/nodos-coordinador (entran en el respaldo; credenciales cifradas con DPAPI)."
   }
 }

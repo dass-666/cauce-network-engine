@@ -99,5 +99,30 @@ class CliTest(unittest.TestCase):
         self.assertEqual(p.returncode, 2, "red local sin clave: no arranca")
 
 
+
+class PermitidosTest(unittest.TestCase):
+    """E24: con --permitir, solo esa IP de origen llega; las demás reciben 404 aunque tengan la clave."""
+
+    def test_ip_permitida_pasa(self):
+        srv = LabServer(port=0, clave=CLAVE, permitidos=["127.0.0.1"]).start()
+        try:
+            self.assertEqual(get(f"http://127.0.0.1:{srv.port}/{CLAVE}/ok")[0], 200)
+        finally:
+            srv.stop()
+
+    def test_ip_no_permitida_404_aunque_tenga_la_clave(self):
+        srv = LabServer(port=0, clave=CLAVE, permitidos=["100.98.48.105"]).start()
+        try:
+            raiz = f"http://127.0.0.1:{srv.port}/{CLAVE}"
+            self.assertEqual(get(raiz + "/ok")[0], 404)
+            self.assertEqual(get(raiz + "/write?op=x", b"x")[0], 404)
+            self.assertEqual((srv.writes, srv.requests_total, srv.rejected), ({}, 0, 2))
+        finally:
+            srv.stop()
+
+    def test_ip_mal_escrita_no_arranca(self):
+        with self.assertRaises(ValueError):
+            LabServer(port=0, clave=CLAVE, permitidos=["no-es-una-ip"])
+
 if __name__ == "__main__":
     unittest.main()
