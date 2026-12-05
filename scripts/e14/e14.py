@@ -436,7 +436,8 @@ def detener_publicador_nodos() -> str:
 
 
 # ------------------------------------------------------------------ E15 · portal propio de citas
-PUERTO_CITAS = 8200
+# E27.1 (MSI): con E14 (desplazamiento 500) sigue en 8200; una instalación NUEVA en paralelo (+400) usa 8100 y no choca
+PUERTO_CITAS = 8200 + (int(os.environ.get("CAUCE_E10_DESPLAZAMIENTO") or 500) - 500)
 TOKEN_CONSULTA_LAB = "token-prueba-portal-local"     # el de monitoreo/captura/portal.py: solo 127.0.0.1, datos ficticios
 
 

@@ -33,7 +33,7 @@ import time
 from typing import Any, Callable, Optional
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1"
+VERSION = "2"                # E27: ubicaciones, conexiones por nodo, restricciones globales, comprobaciones en paralelo
 CHECK_S = 30.0
 RECHECK_S = 10.0             # tras un fallo (o durante una recuperación) se confirma antes
 TICK_S = 2.0
@@ -51,7 +51,13 @@ REJECTED = {"unauthorized", "mismatch", "locked"}        # el nodo respondió, p
 AVAIL_FILE = "nodos_remotos_disponibilidad.jsonl"
 QUERY_MIN_S, QUERY_DEFAULT_S = 60.0, 120.0
 CONFIG_FILE = "nodos_remotos_config.json"
-RESTRICTION_CODES = {"target_cooling_down", "rate_limited", "too_many_requests", "node_busy"}
+RESTRICTION_CODES = {"target_cooling_down", "rate_limited", "too_many_requests", "node_busy",
+                     # E27: restricciones GLOBALES del coordinador (el servicio ya dijo basta en algún nodo)
+                     "service_restricted", "service_rate_limited"}
+# E27.1: falta una autorización o el estado no da garantías: se pausan las consultas del nodo con el motivo (no es un error)
+CONFIG_CODES = {"location_not_permitted", "service_limits_undeclared", "guard_state_invalid", "guard_storage_failed",
+                "ledger_state_invalid", "ledger_storage_failed", "locations_state_invalid", "storage_unavailable"}
+SKIP_CODES = {"duplicate_operation", "service_busy", "paused", "node_paused", "node_revoked"}   # E27: no son errores
 
 
 # Constantes COMUNES con cauce/nodos_remotos.py (la prueba tests/test_e20_nodos_remotos.py comprueba que coinciden). No se
@@ -63,6 +69,24 @@ PID_FILE = "nodos_remotos_publicador.pid"
 HISTORY_FILE = "nodos_remotos_historial.jsonl"
 ORDER_TTL_S = 600.0
 HISTORY_KEEP, HISTORY_TRIM_AT, HISTORY_SHOWN = 3000, 4000, 30
+
+
+class _OrdenError(Exception):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+def _links_publicables(raw, checked_at, now: float, stale: bool):
+    """E27: conexiones del nodo para publicar. Usa la vista del coordinador si existe (agente y coordinador E27)."""
+    try:
+        from cauce.remote.fleet import independence, link_view
+    except ImportError:              # coordinador anterior a E27
+        return None
+    v = link_view(raw, checked_at, now, stale)
+    if v.get("reported"):
+        v["independence"] = independence(v["links"])
+    return v
 
 
 def pid_alive(pid: int) -> bool:
@@ -366,7 +390,12 @@ class Publicador:
     def _run_order(self, oid: str, op: str, nid: str, o: dict, tokfile: str) -> None:
         if op == "register":
             token = self._secret(tokfile)
-            self.co.registry.add(nid, o["url"], token, note=str(o.get("name") or ""))
+            if o.get("location_id"):
+                if not getattr(self.co, "locations", None) or not self.co.locations.get(o["location_id"]):
+                    raise _OrdenError("unknown_location", "Registre antes la ubicación con la autorización de su propietario")
+                self.co.registry.add(nid, o["url"], token, note=str(o.get("name") or ""), location_id=o["location_id"])
+            else:
+                self.co.registry.add(nid, o["url"], token, note=str(o.get("name") or ""))
             del token
             c = self._node_cfg(nid)
             c.update(name=str(o.get("name") or ""), queries=False, paused_reason=None)
@@ -400,6 +429,61 @@ class Publicador:
                 c.update(queries=False, paused_reason="pausadas por el operador", paused_by_restriction=False)
                 self._event(nid, "consultas", "Consultas pausadas por el operador")
                 self._done(oid, op, nid, True, "ok", "Consultas pausadas")
+        elif op == "revoke":
+            self.co.registry.revoke(nid, str(o.get("reason") or ""))
+            c = self._node_cfg(nid)
+            c.update(queries=False, paused_reason="nodo revocado", paused_by_restriction=False)
+            self._event(nid, "revocado", f"Credencial revocada en el coordinador: {o.get('reason')}")
+            self._done(oid, op, nid, True, "ok", "Revocado en el coordinador. Revoque también la credencial EN EL NODO "
+                                                 "(python -m cauce.remote token revoke <id>).")
+        elif op in ("node_pause", "node_resume"):
+            st = "pausado" if op == "node_pause" else "activo"
+            self.co.registry.update(nid, status=st)
+            if st == "pausado":
+                self._node_cfg(nid).update(queries=False, paused_reason=f"nodo pausado: {o.get('reason')}",
+                                           paused_by_restriction=False)
+            self._event(nid, "estado", f"Nodo {st}" + (f": {o.get('reason')}" if o.get("reason") else ""))
+            self._done(oid, op, nid, True, "ok", f"Nodo {st}")
+        elif op == "location_add":
+            self.co.locations.add(nid, str(o.get("name") or ""), str(o.get("authorized_by") or ""),
+                                  str(o.get("authorization_ref") or ""), list(o.get("services") or []),
+                                  o.get("expires_at"), actor=str(o.get("actor") or ""))
+            self._event(nid, "ubicacion", f"Ubicación registrada (autoriza: {o.get('authorized_by')})")
+            self._done(oid, op, nid, True, "ok", "Ubicación registrada con su autorización")
+        elif op == "location_retire":
+            self.co.locations.retire(nid, str(o.get("reason") or ""), actor=str(o.get("actor") or ""))
+            for n in self.co.registry.list():
+                if n.get("location_id") == nid:
+                    self._node_cfg(n["id"]).update(queries=False, paused_reason="ubicación retirada", paused_by_restriction=False)
+            self._event(nid, "ubicacion", f"Ubicación retirada: {o.get('reason')}")
+            self._done(oid, op, nid, True, "ok", "Ubicación retirada; sus nodos dejan de recibir consultas")
+        elif op == "service_lift":
+            self.co.guard.lift(str(o.get("service")), str(o.get("actor") or ""))
+            self._event("flota", "servicio", f"Restricción del servicio {o.get('service')} levantada a mano")
+            self._done(oid, op, nid, True, "ok", "Restricción levantada. Las consultas pausadas siguen pausadas.")
+        elif op == "fleet_pause":
+            self.co.guard.pause_all(str(o.get("actor") or ""), str(o.get("reason") or ""))
+            self._event("flota", "pausa", f"Todas las consultas pausadas: {o.get('reason')}")
+            self._done(oid, op, nid, True, "ok", "Toda la flota en pausa")
+        elif op == "fleet_resume":
+            self.co.guard.resume_all(str(o.get("actor") or ""))
+            self._event("flota", "pausa", "Pausa general retirada (cada nodo conserva su propia pausa)")
+            self._done(oid, op, nid, True, "ok", "Pausa general retirada")
+        elif op == "service_limits":
+            self.co.guard.set_limits(str(o.get("service")), dict(o.get("limits") or {}), str(o.get("authorization_ref") or ""),
+                                     str(o.get("actor") or ""))
+            self._event("flota", "servicio", f"Límites del servicio {o.get('service')} declarados "
+                                             f"(autorización: {o.get('authorization_ref')})")
+            self._done(oid, op, nid, True, "ok", "Límites declarados")
+        elif op == "guard_repair":
+            r = self.co.guard.repair(str(o.get("actor") or ""), str(o.get("reason") or ""))
+            self._event("flota", "pausa", "Estado de restricciones recuperado; TODO queda en pausa general hasta reanudar "
+                                          f"(archivo dañado apartado: {os.path.basename(r.get('aside') or '') or 'ninguno'})")
+            self._done(oid, op, nid, True, "ok", "Estado recuperado y en pausa general: revise antes de reanudar")
+        elif op == "op_resolve":
+            self.co.ledger.resolve(str(o.get("op_id")), str(o.get("decision")), str(o.get("actor") or ""))
+            self._event("flota", "incierta", f"Operación {o.get('op_id')} resuelta a mano: {o.get('decision')}")
+            self._done(oid, op, nid, True, "ok", "Operación resuelta (no se ha reenviado nada)")
         else:
             self._done(oid, op, nid, False, "invalid_op", "Orden desconocida")
 
@@ -440,6 +524,11 @@ class Publicador:
                 "interfaces_meta": chk.get("interfaces_meta"),
                 "egress_configured": chk.get("egress_check_configured"),
                 "availability": avail_publica(a), "agent_started_at": arranque,
+                # E27
+                "location_id": chk.get("location_id"), "features": chk.get("features") or [],
+                "links": _links_publicables(chk.get("links") if new == "online" else old_node.get("links_raw"),
+                                            chk.get("ts"), now, new != "online"),
+                "links_raw": chk.get("links") if new == "online" else old_node.get("links_raw"),
                 "since": (old_node.get("since") or cn.get("since")) if old_raw == new else now}
         cn["since"] = node["since"]
         self.nodes[nid] = node
@@ -453,10 +542,32 @@ class Publicador:
         return False
 
     def check_all(self) -> None:
-        for n in self.co.registry.list():
-            nid = n["id"]
+        regs = self.co.registry.list()
+        ids = [n["id"] for n in regs if n.get("status") != "revocado"]
+        # E27: en paralelo (un nodo caído tarda el tiempo de espera completo y no debe retrasar a los demás)
+        if hasattr(self.co, "check_many"):
             try:
-                self._absorb(nid, self.co.check(nid))
+                checks = self.co.check_many(ids)
+            except Exception as e:  # noqa: BLE001
+                self._error(e)
+                checks = {}
+        else:
+            checks = {}
+            for nid in ids:
+                try:
+                    checks[nid] = self.co.check(nid)
+                except Exception as e:  # noqa: BLE001
+                    self._error(e)
+        for n in regs:
+            nid = n["id"]
+            if n.get("status") == "revocado":
+                self.nodes[nid] = {"state": "revoked", "detail": "Nodo revocado: no se comprueba", "checked_at": None,
+                                   "status": "revocado", "location_id": n.get("location_id")}
+                continue
+            if nid not in checks:
+                continue
+            try:
+                self._absorb(nid, checks[nid])
             except Exception as e:  # noqa: BLE001
                 self._error(e)
             if (self.nodes.get(nid) or {}).get("state") == "online":
@@ -498,6 +609,19 @@ class Publicador:
                     if code in RESTRICTION_CODES:
                         self._pause_restriction(nid, c, f"{target}: {code}")
                         break
+                    if code in CONFIG_CODES:
+                        c.update(queries=False, paused_by_restriction=False,
+                                 paused_reason=f"Pausadas: {target}: {code}. {getattr(e, 'message', '')}"[:300])
+                        self._event(nid, "consultas", f"Consultas pausadas: {code} ({target})")
+                        break
+                    if code == "operation_uncertain":
+                        c.update(queries=False, paused_reason=f"Pausadas: la consulta {target} quedó con resultado "
+                                                              "INCIERTO. Revísela antes de reanudar (no se reenvía).",
+                                 paused_by_restriction=False)
+                        self._event(nid, "incierta", f"Resultado incierto en {target}: consultas pausadas, sin reenvío")
+                        break
+                    if code in SKIP_CODES:
+                        continue
                     self._error(e)
                     continue
                 if (rec.get("result") or {}).get("outcome") == "blocked_by_target":
@@ -543,13 +667,37 @@ class Publicador:
                  "Aún sin una consulta que informe la IP de salida."),
                 "queries": {"active": bool(c.get("queries")), "interval_s": c.get("interval_s"),
                             "paused_reason": c.get("paused_reason"), "paused_by_restriction": bool(c.get("paused_by_restriction")),
-                            "last_run_at": c.get("last_run_at"), "runs": c.get("runs") or 0}})
+                            "last_run_at": c.get("last_run_at"), "runs": c.get("runs") or 0},
+                # E27
+                "location_id": n.get("location_id"), "status": n.get("status") or "activo",
+                "features": d.get("features") or [], "links": d.get("links")})
         doc = {"updated_at": round(self.clock(), 3), "nodes": nodes, "orders": self.orders[:10], "events": self.events[:30],
+               "locations": self._locations(), "fleet": self._fleet(),
                "history": self.history[:HISTORY_SHOWN],
                "publisher": {"pid": self.pid, "started_at": round(self.started, 3), "tick_at": round(self.clock(), 3),
                              "version": VERSION, "errors": self.errors, "last_error": self.last_error}}
         self._write(self.status_path, doc)
         return doc
+
+    def _locations(self) -> list:
+        loc = getattr(self.co, "locations", None)
+        if loc is None:
+            return []
+        try:
+            return loc.list()
+        except Exception as e:  # noqa: BLE001
+            self._error(e)
+            return []
+
+    def _fleet(self) -> dict:
+        g, led = getattr(self.co, "guard", None), getattr(self.co, "ledger", None)
+        if g is None or led is None:
+            return {}
+        try:
+            return {"guard": g.view(), "operations": {"summary": led.summary(), "uncertain": led.uncertain()[:20]}}
+        except Exception as e:  # noqa: BLE001
+            self._error(e)
+            return {}
 
     # ------------------------------------------------------------------------------------------ bucle
     def tick(self) -> None:

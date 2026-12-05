@@ -102,7 +102,7 @@
   </section>
 
   <section id="remSec">
-    <h2>Nodos remotos (otro domicilio, por Tailscale)</h2>
+    <h2>Domicilios, nodos y conexiones (por Tailscale)</h2>
     <p class="muted" style="margin-top:-4px">Un nodo ejecuta consultas de solo lectura a SUS servicios propios. Se distinguen tres cosas:
       <b>comunicación privada</b> MSI↔nodo por Tailscale, <b>interfaz física</b> del nodo y <b>salida pública a internet</b> (solo cuenta como
       verificada si un servidor propio informa la IP que ve). Un rechazo del servicio nunca cambia de nodo.</p>
@@ -280,7 +280,11 @@ function render(d) {
     <span>Asignada ahora</span><span><b>${esc((ct.asignada || {}).name || "—")}</b> <small>(la ruta de las consultas)</small></span>
     <span>Realmente usada</span><span data-usada="${same ? "principal" : "otra"}">${ct.usada_ultima ? `<b>${esc(ct.usada_ultima.name || "?")}</b> ${same ? tag(["ok","= seleccionada"]) : tag(["warn","≠ seleccionada"])} <small>IP de origen ${esc(ct.usada_ultima.ip)} · ${ago(ct.usada_ultima.age_s)} (verificada en el socket)</small>` : "<small>aún sin consultas</small>"}</span>
     <span>Conmutaciones</span><span>${esc(ct.conmutaciones || 0)}${ct.principal_sana_desde_s != null && ct.asignada && ct.principal && ct.asignada.id !== ct.principal.id ? ` · <small>la principal lleva ${esc(ct.principal_sana_desde_s)} s sana; vuelve a los ${esc(ct.retorno_s)} s</small>` : ""}</span>
-    <span>Servicios propios</span><span><small>${esc((ct.own_hosts || []).join(", ") || "ninguno autorizado")}</small></span></div>`;
+    <span>Servicios propios</span><span><small>${esc((ct.own_hosts || []).join(", ") || "ninguno autorizado")}</small></span>
+    <span>Credencial del servicio de salud</span><span data-credencial="${esc(ct.credencial_salud || "")}">${tag({configurada:["ok","configurada"], no_configurada:["gray","no configurada"], ilegible:["bad","ilegible"]}[ct.credencial_salud] || ["gray","—"])} <small>(nunca se muestra; va firmada en cabecera, no en la dirección)</small></span>
+    ${ct.evidencias ? `<span>a) Disponibilidad</span><span data-ev="disponibilidad">${Object.entries(ct.evidencias.disponibilidad || {}).map(([k, v]) => `${esc(k)}: ${tag(v === "responde" ? ["ok","llega al servicio externo"] : v === "falla" ? ["bad","falla"] : ["warn","responde sin servicio externo"])}`).join(" ") || "<small>sin consultas</small>"}</span>
+    <span>b) Continuidad</span><span data-ev="continuidad">${tag({demostrada:["ok","demostrada"], interrumpida:["bad","interrumpida"]}[ct.evidencias.continuidad] || ["gray","sin evidencia"])} <small>(no exige IP públicas distintas)</small></span>
+    <span>c) Independencia</span><span data-ev="independencia">${tag({salidas_distintas:["ok","salidas distintas"], misma_salida:["warn","misma salida"]}[ct.evidencias.independencia] || ["gray","sin evidencia"])} <small>(aparte; el proveedor sigue siendo declarado)</small></span>` : ""}</div>`;
   document.getElementById("cOn").disabled = !!ct.activa; document.getElementById("cOff").disabled = !ct.activa;
   document.getElementById("contHist").innerHTML = (ct.historial || []).map(x => `<tr><td><small>${new Date(x.ts * 1000).toLocaleTimeString()}</small></td>
     <td>${esc(x.seleccionada_name || "—")}</td><td>${esc(x.asignada_name || (x.a_name ? "→ " + x.a_name : "—"))}</td><td>${esc(x.usada_name || "—")}${x.ip_origen ? `<br><small>${esc(x.ip_origen)}</small>` : ""}</td>
@@ -302,7 +306,8 @@ const PUBST = { activo:["ok","Publicador activo"], sin_latidos:["warn","Publicad
 // E22 · disponibilidad CLASIFICADA (un fallo puntual no es una desconexión) y antigüedad de la medición de adaptadores
 const AVST = { disponible:["ok","Disponible"], degradado:["warn","Conectividad degradada"], desconectado:["bad","Desconectado"],
   recuperando:["warn","Respondiendo de nuevo (sin confirmar)"], recuperado:["ok","Recuperado"], rechazado:["bad","Responde pero rechaza"],
-  sin_confirmar:["warn","Sin respuesta (sin confirmar)"], sin_actualizar:["warn","Información antigua"], desconocido:["gray","Desconocido"] };
+  sin_confirmar:["warn","Sin respuesta (sin confirmar)"], sin_actualizar:["warn","Información antigua"], desconocido:["gray","Desconocido"],
+  revocado:["bad","Revocado"], pausado:["gray","Pausado por el operador"] };
 const ADST = { fresh:["ok","medición actual"], stale:["warn","medición ANTIGUA"], expired:["bad","medición CADUCADA: no se usa"],
   pending:["gray","sin medir todavía"], disabled:["gray","sin detección"], no_informado:["gray","antigüedad no informada"], desconocido:["gray","desconocida"] };
 const FASE = { connect:"al conectar", read:"esperando la respuesta" };
@@ -316,7 +321,59 @@ function availDetail(n) { const a = n.availability || {}; if (!a.classified) ret
   return `<small data-fallos="${esc(a.consecutive_failures)}">${p.join(" · ")}</small>`; }
 function adTag(n) { const d = n.adapters || {}; return `<span data-adaptadores="${esc(d.state)}">${tag(ADST[d.state] || ["gray", d.state])}${d.age_s != null ? ` <small>de hace ${Math.round(d.age_s)} s</small>` : ""}</span>`; }
 const EVK = { fallo_puntual:["warn","Fallo puntual"], desconexion:["bad","Desconexión"], recuperado:["ok","Recuperación"], restriccion:["warn","Restricción"], consultas:["info","Consultas"], registrado:["info","Registro"], retirado:["gray","Retirado"], cambio:["gray","Cambio"] };
-const ORDTXT = { register:"Registrar", remove:"Retirar", rename:"Nombre", queries:"Consultas" };
+const ORDTXT = { register:"Registrar", remove:"Retirar", rename:"Nombre", queries:"Consultas", revoke:"Revocar", node_pause:"Pausar nodo",
+  node_resume:"Reanudar nodo", location_add:"Registrar domicilio", location_retire:"Retirar domicilio", service_lift:"Levantar restricción",
+  fleet_pause:"Pausar todo", fleet_resume:"Reanudar todo", op_resolve:"Resolver incierta" };
+EVK.revocado = ["bad","Revocado"]; EVK.estado = ["info","Estado"]; EVK.ubicacion = ["info","Domicilio"]; EVK.servicio = ["warn","Servicio"];
+EVK.pausa = ["warn","Pausa general"]; EVK.incierta = ["bad","Incierta"];
+// E27 · conexiones físicas de cada nodo
+const LKST = { disponible:["ok","Disponible"], degradado:["warn","Degradada"], recuperando:["warn","Recuperándose"], sin_internet:["bad","Sin internet"],
+  sin_enlace:["bad","Sin adaptador / sin IP"], restringido:["warn","Servicio restringido (no es fallo)"], desconocido:["gray","Sin medir"],
+  caducada:["warn","Medición caducada"], no_informado:["gray","No informado"] };
+const ROLE = { principal:"Principal", respaldo:"Respaldo", observacion:"Solo medición" };
+const INDEP = { misma_red:["warn","misma red (mismo router): NO son proveedores independientes"], misma_salida:["warn","misma IP pública"],
+  salidas_distintas_verificadas:["ok","salidas públicas distintas verificadas"], sin_verificar:["gray","independencia sin verificar"] };
+function linksBlock(n) {
+  const L = n.links || {};
+  if (!L.reported) return `<p class="muted" data-conexiones="no_informado"><small>${esc(L.note || "Conexiones no informadas por este nodo.")}</small></p>`;
+  const c = L.continuity || {};
+  return `<div data-conexiones="${esc(L.links.length)}"><b>Conexiones físicas del nodo</b> <small>${c.enabled ? "continuidad activa · conexión en uso: <b>" + esc(c.active || "—") + "</b> · " + esc(c.switches) + " cambio(s)" : "continuidad desactivada (solo medición)"}</small>
+    <table><thead><tr><th>Conexión</th><th>Papel</th><th>Estado</th><th>Latencia</th><th>Pérdidas</th><th>Disponib.</th><th>Medida</th><th>Adaptador / IP</th></tr></thead><tbody>
+    ${L.links.map(l => `<tr data-enlace="${esc(l.id)}" data-estado="${esc(l.state)}"><td>${esc(l.name)}${l.active ? " " + tag(["info","en uso"]) : ""}<br><small>proveedor declarado: ${esc(l.provider)}</small></td>
+      <td>${esc(ROLE[l.role] || l.role)}</td><td>${tag(LKST[l.state] || ["gray", l.state])}${l.state !== l.last_state ? ` <small>(último: ${esc(l.last_state)})</small>` : ""}</td>
+      <td>${l.latency_ms != null ? esc(Math.round(l.latency_ms)) + " ms" : "—"}${l.latency_avg_ms != null ? ` <small>media ${esc(Math.round(l.latency_avg_ms))}</small>` : ""}</td>
+      <td>${l.loss_pct != null ? esc(l.loss_pct) + " %" : "—"}</td><td>${l.availability_pct != null ? esc(l.availability_pct) + " %" : "—"} <small>(${esc(l.samples)})</small></td>
+      <td>${l.age_s != null ? "hace " + esc(Math.round(l.age_s)) + " s" : "—"}</td>
+      <td><small>${esc(l.adapter || "—")} ${esc(l.kind || "")} ${esc(l.local_ip || "")}${l.socket_verified === false ? " · ¡la medición no salió por esta IP!" : ""}</small></td></tr>`).join("")}</tbody></table>
+    ${(L.independence || []).map(i => `<small>${esc(i.a)} / ${esc(i.b)}: ${tag(INDEP[i.verdict] || ["gray", i.verdict])}</small>`).join(" ")}
+    ${(L.events || []).length ? `<details><summary>Cambios de conexión del nodo</summary><table><tbody>${L.events.map(e => `<tr><td><small>${e.ts ? new Date(e.ts*1000).toLocaleString() : ""}</small></td><td>${esc(e.kind)}</td><td><small>${esc(e.text)}</small></td></tr>`).join("")}</tbody></table></details>` : ""}</div>`;
+}
+function fleetBar(r) {
+  const f = r.fleet || {}; const nodes = r.nodes || []; let links = 0, ldown = 0;
+  nodes.forEach(n => ((n.links || {}).links || []).forEach(l => { links++; if (["sin_internet","sin_enlace"].includes(l.state)) ldown++; }));
+  const cnt = s => nodes.filter(n => ((n.availability || {}).display || n.state) === s).length;
+  let h = `<div class="row" data-flota style="margin:6px 0"><b>${esc((r.locations || []).filter(l => l.id !== "sin_ubicacion").length)}</b> domicilio(s) ·
+    <b>${esc(nodes.length)}</b> nodo(s): ${tag(["ok", cnt("disponible") + cnt("recuperado") + " disponibles"])} ${tag(["warn", cnt("degradado") + cnt("recuperando") + " degradados/recuperándose"])} ${tag(["bad", cnt("desconectado") + " desconectados"])}
+    · <b>${esc(links)}</b> conexión(es) física(s)${ldown ? " " + tag(["bad", ldown + " caídas"]) : ""}
+    <span style="margin-left:auto">${f.paused_all ? `<button onclick="fleetAct('resume')">Reanudar todas las consultas</button>` : `<button onclick="fleetAct('pause')">Pausar TODAS las consultas</button>`}</span></div>`;
+  if (f.guard_invalid) h += `<p data-restricciones-invalidas style="border:2px solid #b00;padding:6px">${tag(["bad","NINGUNA CONSULTA"])}
+    <b>Estado de restricciones inutilizable:</b> ${esc(f.guard_invalid)}. Ningún nodo consulta nada hasta recuperarlo.
+    <button onclick="guardRepair()">Recuperar estado de restricciones</button> <small>(aparta el archivo dañado y deja todo en pausa general)</small></p>`;
+  if (f.paused_all) h += `<p data-pausa-general>${tag(["warn","PAUSA GENERAL"])} <small>${esc(f.paused_all.by)}: ${esc(f.paused_all.reason)}</small></p>`;
+  (f.blocked_services || []).forEach(b => h += `<p data-servicio-restringido="${esc(b.service)}">${tag(["warn","Servicio restringido"])} <b>${esc(b.service)}</b> <small>${esc(b.reason)} en ${esc(b.node_id)}${b.link_id ? "/" + esc(b.link_id) : ""}; no se consulta desde NINGÚN nodo ni conexión${b.remaining_s != null ? " durante " + Math.round(b.remaining_s) + " s más" : ""}</small>
+    <button onclick="liftSvc('${esc(b.service)}')">Levantar restricción</button></p>`);
+  h += `<details style="margin:6px 0"><summary>Límites de los servicios (${(f.limits || []).length} declarado(s))</summary>
+    <p class="muted" style="margin:4px 0">Un servicio sin límites declarados NO se consulta. Use los que permite la autorización real del servicio.</p>
+    ${(f.limits || []).map(l => `<div data-limite="${esc(l.service)}"><b>${esc(l.service)}</b> <small>${esc(l.per_minute)}/min · ${esc(l.max_concurrent)} a la vez ·
+      intervalo ${esc(l.min_interval_s)} s · pausa ante restricción ${esc(l.block_pause_s)} s · autorización: ${esc(l.authorization_ref)}</small></div>`).join("")}
+    <div class="row" style="margin-top:6px"><label>Servicio <input id="slSvc" size="18"></label><label>Por minuto <input id="slMin" size="4"></label>
+      <label>Intervalo s <input id="slGap" size="4" value="0"></label><label>Simultáneas <input id="slCon" size="3" value="1"></label>
+      <label>Pausa s <input id="slPause" size="5" value="900"></label><label>Autorización (referencia) <input id="slRef" size="24"></label>
+      <button onclick="svcLimits()">Declarar límites</button></div></details>`;
+  (f.uncertain || []).forEach(o => h += `<p data-incierta="${esc(o.op_id)}">${tag(["bad","Resultado incierto"])} <small>${esc(o.node_id)} / ${esc(o.target)} (${esc(o.op_id)}): ${esc(o.reason)}. No se reenvía.</small>
+    <button onclick="resolveOp('${esc(o.op_id)}','ejecutada')">Consta como ejecutada</button> <button onclick="resolveOp('${esc(o.op_id)}','no_ejecutada')">No se ejecutó</button></p>`);
+  return h;
+}
 function renderRemote(r) {
   const el = document.getElementById("remBody");
   if (el.contains(document.activeElement) && document.activeElement.matches("input, textarea")) return;   // no pisa lo que se está escribiendo
@@ -333,8 +390,19 @@ function renderRemote(r) {
       <label>Credencial <input id="rnTok" type="password" size="28" autocomplete="off" placeholder="cr1.…" aria-label="Credencial del nodo"></label>
       <button class="primary" onclick="remReg()">Registrar</button></div>
     <small class="muted">Solo IP de Tailscale. La credencial se envía al publicador cifrada para tu usuario de Windows y no se muestra ni se guarda aquí.</small></details>`;
+  h = fleetBar(r) + h;
+  const locs = r.locations || [];
+  h = h.replace('<label>Credencial', `<label>Domicilio <select id="rnLoc" aria-label="Domicilio del nodo"><option value="">(sin domicilio)</option>${locs.filter(l => l.id !== "sin_ubicacion" && l.status === "activa").map(l => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join("")}</select></label> <label>Credencial`);
+  h += `<details style="margin-bottom:10px"><summary>Registrar un domicilio autorizado</summary>
+    <div class="row" style="margin-top:6px"><label>Identificador <input id="lcId" size="12" placeholder="casa-ronaldo"></label>
+      <label>Nombre <input id="lcName" size="20" placeholder="Casa de Ronaldo"></label>
+      <label>Autoriza (propietario) <input id="lcBy" size="18"></label>
+      <label>Referencia de la autorización <input id="lcRef" size="24" placeholder="documento firmado 2026-12-…"></label>
+      <label>Servicios permitidos <input id="lcSvc" size="22" placeholder="servicio-propio, lab-eco"></label>
+      <button class="primary" onclick="locAdd()">Registrar domicilio</button></div>
+    <small class="muted">Sin la autorización explícita del propietario no se registra el domicilio. La disponibilidad de una conexión no autoriza a usarla.</small></details>`;
   const nodes = r.nodes || [];
-  h += nodes.map(n => { const q = n.queries || {};
+  const card = n => { const q = n.queries || {};
     return `<div class="card" data-nodo="${esc(n.id)}" style="margin-bottom:10px">
     <div class="row"><h3 style="flex:1">${esc(n.name || n.id)} <small>${n.name ? esc(n.id) : ""}${n.hostname ? " · " + esc(n.hostname) : ""}</small></h3><span data-disponibilidad="${esc((n.availability || {}).display || n.state)}">${availTag(n)}</span></div>
     <div class="kv"><span>Disponibilidad</span><span>${availDetail(n)}</span>
@@ -349,10 +417,20 @@ function renderRemote(r) {
     <div class="row" style="margin-top:6px">
       <button onclick="remQ('${esc(n.id)}','${q.active ? "pause" : "start"}')">${q.active ? "Pausar consultas del nodo" : "Activar consultas del nodo"}</button>
       <input id="nm_${esc(n.id)}" size="20" placeholder="Nombre descriptivo" value="${esc(n.name || "")}" aria-label="Nombre de ${esc(n.id)}"><button onclick="remName('${esc(n.id)}')">Guardar nombre</button>
+      <button onclick="nodeState('${esc(n.id)}','${n.status === "pausado" ? "resume" : "pause"}')">${n.status === "pausado" ? "Reanudar nodo" : "Pausar nodo"}</button>
+      ${n.status !== "revocado" ? `<button onclick="nodeRevoke('${esc(n.id)}')">Revocar credencial</button>` : tag(["bad","REVOCADO"])}
       <button onclick="remDel('${esc(n.id)}')" style="margin-left:auto">Retirar nodo</button></div>
+    ${linksBlock(n)}
     ${n.recent.length ? `<table><thead><tr><th>Consulta</th><th>Resultado</th><th>En el nodo</th><th>Salió por</th></tr></thead><tbody>${n.recent.map(x => `<tr><td>${esc(x.target)} <small>${esc(x.kind)}</small></td>
       <td>${tag([x.outcome === "ok" ? "ok" : "warn", x.outcome])}${x.http_status ? " HTTP " + esc(x.http_status) : ""}</td><td>${x.total_ms != null ? esc(x.total_ms) + " ms" : "—"}</td>
-      <td><small>${esc(x.local_ip || "—")}${x.interface ? " · " + esc(x.interface) : ""}</small></td></tr>`).join("")}</tbody></table>` : ""}</div>`; }).join("") || `<p class="muted">Ningún nodo registrado.</p>`;
+      <td><small>${esc(x.local_ip || "—")}${x.interface ? " · " + esc(x.interface) : ""}${x.link_id ? " · " + esc(x.link_id) : ""}</small></td></tr>`).join("")}</tbody></table>` : ""}</div>`; };
+  const byId = Object.fromEntries(nodes.map(n => [n.id, n]));
+  h += locs.map(l => `<div class="card" data-domicilio="${esc(l.id)}" style="margin-bottom:12px;border-left:4px solid ${l.status === "activa" ? "#2e7d32" : "#999"}">
+    <div class="row"><h3 style="flex:1">${esc(l.name)} <small>${esc(l.id)}</small></h3>${tag([l.status === "activa" ? "ok" : (l.id === "sin_ubicacion" ? "warn" : "gray"), l.status === "activa" ? "Autorizado" : (l.id === "sin_ubicacion" ? "Sin domicilio asignado" : l.status)])}
+      ${l.status === "activa" ? `<button onclick="locRetire('${esc(l.id)}')">Retirar domicilio</button>` : ""}</div>
+    ${l.authorized_by ? `<small>Autoriza: ${esc(l.authorized_by)} · ${esc(l.authorization_ref)}${l.authorized_at ? " · " + new Date(l.authorized_at*1000).toLocaleDateString() : ""}${l.expires_at ? " · caduca " + new Date(l.expires_at*1000).toLocaleDateString() : ""} · servicios: ${esc((l.services || []).join(", "))}</small>` : `<small class="muted">Nodos registrados antes de E27 o sin domicilio: asígnelos al registrar de nuevo.</small>`}
+    ${(l.nodes || []).map(id => byId[id] ? card(byId[id]) : "").join("") || `<p class="muted">Sin nodos en este domicilio.</p>`}</div>`).join("")
+    || (nodes.map(card).join("") || `<p class="muted">Ningún nodo registrado.</p>`);
   const pend = r.pending_orders || [];
   if (pend.length) h += `<p class="muted">En cola: ${pend.map(o => esc((ORDTXT[o.op] || o.op) + " " + o.node_id) + " (" + Math.round(o.age_s) + " s)").join(", ")}</p>`;
   if ((r.orders || []).length) h += `<details><summary>Resultado de las últimas órdenes</summary><table><tbody>${r.orders.map(o => `<tr><td><small>${new Date(o.ts * 1000).toLocaleTimeString()}</small></td>
@@ -367,8 +445,32 @@ function renderRemote(r) {
 async function remReg() {
   const g = id => document.getElementById(id);
   const body = { id: g("rnId").value.trim(), name: g("rnName").value.trim(), url: g("rnUrl").value.trim(), token: g("rnTok").value.trim(), actor: "pantalla Conexiones" };
+  if (g("rnLoc") && g("rnLoc").value) body.location_id = g("rnLoc").value;
   try { await api("POST", "/remote-nodes", body); g("rnTok").value = ""; toast("Orden enviada al publicador; el resultado aparece abajo"); } finally { refresh(); }
 }
+async function locAdd() { const g = id => document.getElementById(id);
+  await api("POST", "/remote-locations", { id: g("lcId").value.trim(), name: g("lcName").value.trim(), authorized_by: g("lcBy").value.trim(),
+    authorization_ref: g("lcRef").value.trim(), services: g("lcSvc").value.split(",").map(x => x.trim()).filter(Boolean), actor: "pantalla Conexiones" });
+  toast("Orden enviada: registrar domicilio"); refresh(); }
+async function locRetire(id) { const why = prompt(`Motivo para retirar el domicilio ${id} (sus nodos dejan de recibir consultas):`); if (!why) return;
+  await api("POST", `/remote-locations/${id}/retire`, { reason: why, actor: "pantalla Conexiones" }); toast("Retirando domicilio…"); refresh(); }
+async function nodeState(id, action) { let reason = "";
+  if (action === "pause") { reason = prompt(`Motivo para pausar el nodo ${id}:`); if (!reason) return; }
+  await api("POST", `/remote-nodes/${id}/state`, { action, reason, actor: "pantalla Conexiones" }); toast(action === "pause" ? "Pausando nodo…" : "Reanudando nodo…"); refresh(); }
+async function nodeRevoke(id) { const why = prompt(`Motivo para REVOCAR la credencial del nodo ${id} (después revóquela también en el nodo):`); if (!why) return;
+  await api("POST", `/remote-nodes/${id}/revoke`, { reason: why, actor: "pantalla Conexiones" }); toast("Revocando…"); refresh(); }
+async function fleetAct(a) { let reason = "";
+  if (a === "pause") { reason = prompt("Motivo de la pausa general:"); if (!reason) return; }
+  await api("POST", `/remote-fleet/${a}`, { reason, actor: "pantalla Conexiones" }); toast(a === "pause" ? "Pausando todo…" : "Reanudando…"); refresh(); }
+async function liftSvc(svc) { if (!confirm(`¿Levantar la restricción de ${svc}? Las consultas pausadas siguen pausadas hasta que las reanude.`)) return;
+  await api("POST", "/remote-fleet/services/lift", { service: svc, actor: "pantalla Conexiones" }); refresh(); }
+async function guardRepair() { const why = prompt("Motivo (queda en la auditoría). Todo quedará en pausa general hasta que lo reanude:"); if (!why) return;
+  await api("POST", "/remote-fleet/guard/repair", { reason: why, actor: "pantalla Conexiones" }); toast("Recuperando…"); refresh(); }
+async function svcLimits() { const g = id => document.getElementById(id).value.trim();
+  await api("POST", "/remote-fleet/services/limits", { service: g("slSvc"), per_minute: g("slMin"), min_interval_s: g("slGap"), max_concurrent: g("slCon"),
+    block_pause_s: g("slPause"), authorization_ref: g("slRef"), actor: "pantalla Conexiones" }); toast("Declarando límites…"); refresh(); }
+async function resolveOp(op, d) { if (!confirm(`¿Confirma que la operación ${op} ${d === "ejecutada" ? "SÍ" : "NO"} se ejecutó? No se reenvía nada.`)) return;
+  await api("POST", `/remote-fleet/operations/${op}/resolve`, { decision: d, actor: "pantalla Conexiones" }); refresh(); }
 async function remQ(id, action) { await api("POST", `/remote-nodes/${id}/queries`, { action, actor: "pantalla Conexiones" }); toast(action === "start" ? "Activando consultas…" : "Pausando consultas…"); refresh(); }
 async function remName(id) { await api("POST", `/remote-nodes/${id}/name`, { name: document.getElementById("nm_" + id).value, actor: "pantalla Conexiones" }); toast("Guardando nombre…"); refresh(); }
 async function remDel(id) { if (!confirm(`¿Retirar el nodo ${id}? Se borra su credencial local; revóquela también en el nodo.`)) return;

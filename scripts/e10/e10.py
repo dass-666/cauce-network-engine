@@ -118,6 +118,16 @@ def comprobar(esperado: str | None = None) -> list[str]:
     return err
 
 
+# E27.2 · H4: el portal propio de CITAS de E14 usa 8200 (instalación +500) y el de una instalación paralela +400 usa 8100;
+# coinciden con el puerto de Monitor de RC3 (8200) y de RC2 (8100). Un puerto de esa lista solo delata a RC2/RC3 si esa
+# candidata está EN USO (su marca de uso); los demás puertos (Forms, Network Engine, servidor) siguen delatándola siempre.
+PUERTOS_DE_CITAS = (8100, 8200)
+
+
+def puertos_rc_ocupados(puertos, en_uso: bool) -> list[int]:
+    return [p for p in puertos if C.puerto_ocupado(p) and (en_uso or p not in PUERTOS_DE_CITAS)]
+
+
 def otras_paradas() -> list[str]:
     err = []
     for nombre, lab, puertos, como in (("RC2", C.rc2_lab(), C.PUERTOS_RC2, "4_DETENER.cmd de RC2"),
@@ -125,7 +135,7 @@ def otras_paradas() -> list[str]:
         o = C.en_uso(lab)
         if o:
             err.append(f"{nombre} está en uso ({lab}: {o.get('quien')}, PID {o.get('pid')}): espera a que termine")
-        ocupados = [] if os.environ.get("CAUCE_E10_OMITIR_PUERTOS_RC") else [p for p in puertos if C.puerto_ocupado(p)]
+        ocupados = [] if os.environ.get("CAUCE_E10_OMITIR_PUERTOS_RC") else puertos_rc_ocupados(puertos, bool(o))
         if ocupados:
             err.append(f"puertos de {nombre} en uso {ocupados}: detenla antes ({como})")
     return err

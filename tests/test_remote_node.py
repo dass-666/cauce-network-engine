@@ -16,6 +16,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import helpers  # noqa: F401  (ajusta sys.path)
+from helpers import autorizar_lab
 from cauce.audit import verify_file
 from cauce.remote import NODE_PREFIX, nodeconfig, probes
 from cauce.remote.__main__ import main as remote_main
@@ -112,8 +113,11 @@ class Base(unittest.TestCase):
                 "cuerpo": {"kind": "http_get", "url": b + "/grande", "return_body_bytes": 10},
                 "cabeza": {"kind": "http_head", "url": b + "/salud"},
                 "redirige": {"kind": "http_get", "url": b + "/redirige"},
-                "prohibido": {"kind": "http_get", "url": b + "/prohibido"},
-                "limite": {"kind": "http_get", "url": b + "/limite"},
+                # E27: cada uno declarado como SERVICIO propio; si compartieran servicio, el primer 403/429 bloquearía
+                # (a propósito) el resto de consultas a ese servicio desde cualquier nodo: ver tests/test_e27_multinodo.py
+                "prohibido": {"kind": "http_get", "url": b + "/prohibido", "service": "svc-prohibido"},
+                # E27.1: el bloqueo es también por EQUIPO de destino; «localhost» es otra clave que 127.0.0.1
+                "limite": {"kind": "http_get", "url": f"http://localhost:{self.svc.port}/limite", "service": "svc-limite"},
                 "visto": {"kind": "http_get", "url": b + "/visto"},
                 "tcp": {"kind": "tcp_connect", "address": f"127.0.0.1:{self.svc.port}"},
                 "nombre": {"kind": "dns_resolve", "host": "localhost"},
@@ -127,7 +131,8 @@ class Base(unittest.TestCase):
             {"name": "lo", "description": "bucle local", "kind": "loopback", "ips": ["127.0.0.1"], "gateway": None}]).start()
         self.port = self.agent.port
         self.co = Coordinator(os.path.join(self.tmp, "msi"))
-        self.co.registry.add("casa2", f"http://127.0.0.1:{self.port}", self.token)
+        loc = autorizar_lab(self.co, ["127.0.0.1", "svc-prohibido", "svc-limite", "localhost"])
+        self.co.registry.add("casa2", f"http://127.0.0.1:{self.port}", self.token, location_id=loc)
 
     def tearDown(self):
         self.agent.stop()
