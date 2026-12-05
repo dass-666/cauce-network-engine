@@ -1,15 +1,15 @@
 {
-  "_nota": "Combinación E23 (candidata integrada, LABORATORIO). Carpeta %USERPROFILE%\\cauce-lab-e14. Mismos puertos que E13/E14: no corren a la vez. Actualiza E14 con ACTUALIZAR_CANDIDATA (reversible); ver docs/ACTUALIZACION_E14.md.",
+  "_nota": "Combinación E27 (candidata multinodo, LABORATORIO, NO instalada ni autorizada). Carpeta %USERPROFILE%\\cauce-lab-e14. Mismos puertos que E13/E14: no corren a la vez. Solo con revisión y autorización de Diego; ver docs/ACTUALIZACION_E14.md.",
   "network_engine": {
     "version": "0.2.0.dev0",
-    "rama": "claude/project-thread-udqds5"
+    "rama": "claude/e27-multinodo"
   },
   "monitor": {
     "repo": "dass-666/cauce-monitor-engine",
-    "commit": "5450f271ae83d3b552d0f2fbb0a9f883c1f87259",
-    "rama": "master",
+    "commit": "2ae14929b371ec92012bdec2cac6e704cb07ee17",
+    "rama": "claude/project-thread-tz5lmg",
     "version": "2.2.2-dev",
-    "_nota": "E23: master con #23 (calendario lab, prueba con cupo) y #25 (Jornada: disponibilidad clasificada y antigüedad de la medición de adaptadores). Contiene todo lo de E14 (0e751dd)."
+    "_nota": "E27: master f92504e (E25) + domicilios/conexiones en Estado de Cauce y Jornada; B/C exigen salida pública observada."
   },
   "forms": {
     "repo": "dass-666/CAUCE-UNIVERSAL-CONEXION",
@@ -27,9 +27,9 @@
   "_puertos": "Base del laboratorio; E14 los desplaza +500 como E13 (Monitor 8600, Forms 9365, Network Engine 9380, portal propio 9370; proxy de salida 9399).",
   "coordinador_nodos": {
     "repo": "dass-666/cauce-network-engine",
-    "commit": "5c44077b1287ed0ce5635dab8616db92a3c6cbfa",
-    "rama": "main",
+    "commit": "834f7afb804f83cff6558b1dfb2dcdcff449329d",
+    "rama": "claude/e27-multinodo",
     "version": "0.2.0.dev0",
-    "_nota": "E23: coordinador y agente definitivos (NE #23: disponibilidad clasificada, agente que atiende sin esperar a medir). E22: coordinador de nodos remotos (PR #19), instalado en nodos-coordinador con su commit exacto. Componente OPCIONAL: sin él Cauce funciona igual y la sección de nodos queda vacía. Sus datos viven en datos/nodos-coordinador (entran en el respaldo; credenciales cifradas con DPAPI)."
+    "_nota": "E27: coordinador y agente multiconexión (domicilios, cupos globales por servicio, operaciones inciertas). El publicador E27 necesita este coordinador; con el anterior (5c44077) funciona en modo reducido. E23: coordinador y agente definitivos (NE #23: disponibilidad clasificada, agente que atiende sin esperar a medir). E22: coordinador de nodos remotos (PR #19), instalado en nodos-coordinador con su commit exacto. Componente OPCIONAL: sin él Cauce funciona igual y la sección de nodos queda vacía. Sus datos viven en datos/nodos-coordinador (entran en el respaldo; credenciales cifradas con DPAPI)."
   }
 }
