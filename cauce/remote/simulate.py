@@ -40,7 +40,8 @@ def run(out_dir: str) -> int:
         "node_id": "sim-nodo", "listen": {"host": "127.0.0.1", "port": port}, "data_dir": node_dir,
         "targets": {
             "lab-ok": {"kind": "http_get", "url": base + "/ok", "return_body_bytes": 200},
-            "lab-limite": {"kind": "http_get", "url": base + "/limit"},
+            # E27: servicio propio declarado; un 429 bloquea ESE servicio en toda la flota, no los demás destinos
+            "lab-limite": {"kind": "http_get", "url": base + "/limit", "service": "lab-limitado"},
             "lab-tcp": {"kind": "tcp_connect", "address": f"127.0.0.1:{lab.port}"},
             "lab-dns": {"kind": "dns_resolve", "host": "localhost"},
         },
@@ -118,7 +119,8 @@ def run(out_dir: str) -> int:
             r = jobs["lab-limite"]
             assert r["outcome"] == "blocked_by_target" and r["http"]["status"] == 429, r
             hits = sum(1 for q in lab.requests if q["path"].startswith("/limit"))
-            msg = expect_error("target_cooling_down", lambda: co.run("sim-nodo", "lab-limite"))
+            # E27: el coordinador ya lo bloquea para TODA la flota antes de llegar al nodo
+            msg = expect_error("service_restricted", lambda: co.run("sim-nodo", "lab-limite"))
             assert sum(1 for q in lab.requests if q["path"].startswith("/limit")) == hits, "se volvió a llamar al destino"
             return f"429 registrado; segunda petición {msg} sin tocar el destino"
 

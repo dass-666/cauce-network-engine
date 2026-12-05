@@ -19,10 +19,13 @@ import time
 from typing import Any, Optional
 from urllib.parse import urlsplit
 
+from concurrent.futures import ThreadPoolExecutor
+
 from ..audit import AuditLog
 from ..config import default_data_dir
 from ..secrets_store import read_secret, write_secret
 from . import NODE_PREFIX, SERVICE
+from .fleet import FleetError, LocationRegistry, OperationLedger, ServiceGuard, link_view
 from .netcheck import is_allowed_peer_address
 
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,31}$")
@@ -79,7 +82,7 @@ class NodeRegistry:
     def _token_path(self, node_id: str) -> str:
         return os.path.join(self.dir, f"node-{node_id}.token")
 
-    def add(self, node_id: str, url: str, token: str, note: str = "") -> dict[str, Any]:
+    def add(self, node_id: str, url: str, token: str, note: str = "", location_id: Optional[str] = None) -> dict[str, Any]:
         if not _ID_RE.match(node_id or ""):
             raise CoordinatorError("invalid_id", "Identificador de nodo inválido (2-32: minúsculas, dígitos, '-' o '_')")
         host, port = check_node_url(url)
@@ -88,6 +91,9 @@ class NodeRegistry:
         nodes = self._read()
         rec = {"id": node_id, "url": f"http://{host}:{port}", "note": note[:200],
                "token_id": token.split(".")[1], "added_at": round(time.time(), 3)}
+        if location_id:                    # E27: un registro sin ubicación sigue siendo válido (nodos anteriores)
+            rec["location_id"] = location_id
+        rec["status"] = "activo"
         rec["token_storage"] = write_secret(self._token_path(node_id), token)
         nodes[node_id] = rec
         self._write(nodes)
@@ -107,6 +113,29 @@ class NodeRegistry:
     def list(self) -> list[dict[str, Any]]:
         return list(self._read().values())
 
+    def update(self, node_id: str, **fields: Any) -> dict[str, Any]:
+        """E27: estado (activo/pausado/revocado), ubicación. Nunca toca la credencial."""
+        nodes = self._read()
+        if node_id not in nodes:
+            raise CoordinatorError("unknown_node", "Nodo no registrado")
+        nodes[node_id].update(fields)
+        self._write(nodes)
+        return nodes[node_id]
+
+    def revoke(self, node_id: str, reason: str = "") -> dict[str, Any]:
+        """E27: revocación en el COORDINADOR: se borra la credencial guardada y el nodo queda «revocado» (sigue en el
+        registro para la auditoría; no se le envía nada). Hay que revocarla también EN EL NODO (token revoke)."""
+        rec = self.update(node_id, status="revocado", revoked_at=round(time.time(), 3), revoked_reason=reason[:200])
+        p = self._token_path(node_id)
+        try:
+            n = os.path.getsize(p)
+            with open(p, "r+b") as fh:
+                fh.write(b"\0" * n)
+            os.remove(p)
+        except OSError:
+            pass
+        return rec
+
     def get(self, node_id: str) -> dict[str, Any]:
         n = self._read().get(node_id)
         if not n:
@@ -114,6 +143,8 @@ class NodeRegistry:
         return n
 
     def token(self, node_id: str) -> str:
+        if (self._read().get(node_id) or {}).get("status") == "revocado":
+            raise CoordinatorError("node_revoked", f"El nodo {node_id} está revocado: no se le envía la credencial")
         try:
             return read_secret(self._token_path(node_id)).strip()
         except OSError as e:
@@ -183,26 +214,51 @@ def _iface_meta(m: Any) -> Optional[dict[str, Any]]:
 
 
 class Coordinator:
+    # E27: las comprobaciones de varios nodos se hacen en paralelo, con este máximo de hilos (un nodo caído tarda el
+    # tiempo de espera completo y antes bloqueaba a todos los demás)
+    MAX_PARALLEL_CHECKS = 8
+
     def __init__(self, data_dir: Optional[str] = None):
         self.dir = data_dir or default_coordinator_dir()
         self.registry = NodeRegistry(self.dir)
         self.audit = AuditLog(os.path.join(self.dir, "coordinator-audit.jsonl"))
         self._results = os.path.join(self.dir, "results.jsonl")
         self._health = os.path.join(self.dir, "health.jsonl")
+        # E27: ubicaciones autorizadas, restricciones globales por servicio y registro de operaciones
+        self.locations = LocationRegistry(self.dir)
+        self.guard = ServiceGuard(self.dir)
+        self.ledger = OperationLedger(self.dir)
+        self._targets: dict[str, dict[str, Any]] = {}      # último /info de cada nodo: destino -> {kind, destination, service}
+        self.calls = 0                                      # peticiones HTTP a nodos (para medir la supervisión)
+        self._last_state: dict[str, str] = {}
 
     def _append(self, path: str, rec: dict[str, Any]) -> None:
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
+    HEALTH_ROTATE_BYTES = 5_000_000     # E27: health.jsonl ya no crece sin límite: al pasar de 5 MB se archiva una vez
+                                        # (health.jsonl.1) y se empieza de nuevo; como máximo ~10 MB en disco
+
+    def _rotate(self, path: str) -> None:
+        try:
+            if os.path.getsize(path) > self.HEALTH_ROTATE_BYTES:
+                os.replace(path, path + ".1")
+        except OSError:
+            pass
+
     def _client(self, node_id: str, timeout: float = 40.0) -> NodeClient:
         n = self.registry.get(node_id)
-        return NodeClient(n["url"], self.registry.token(node_id), timeout)
+        return _CountingClient(self, n["url"], self.registry.token(node_id), timeout)
 
     def check(self, node_id: str) -> dict[str, Any]:
         """Disponibilidad, latencia hasta el nodo y estado. Deja constancia en health.jsonl."""
         n = self.registry.get(node_id)
         rec: dict[str, Any] = {"ts": round(time.time(), 3), "node_id": node_id, "url": n["url"], "state": "offline",
-                               "rtt_ms": None, "detail": "", "version": None, "targets": [], "cooling_down": {}}
+                               "rtt_ms": None, "detail": "", "version": None, "targets": [], "cooling_down": {},
+                               "location_id": n.get("location_id")}
+        if n.get("status") == "revocado":
+            rec.update(state="revoked", detail="Nodo revocado en el coordinador: no se comprueba ni se le envía nada")
+            return rec
         call = "/ping"
         try:
             c = self._client(node_id, timeout=10.0)
@@ -221,52 +277,160 @@ class Coordinator:
                            egress_check_configured=info.get("egress_check_configured"),
                            interfaces=info.get("interfaces"), last_seq=info.get("last_seq"), info=info,
                            # agentes anteriores no lo devuelven: None = «no informado», nunca «medición actual»
-                           interfaces_meta=_iface_meta(info.get("interfaces_meta")))
+                           interfaces_meta=_iface_meta(info.get("interfaces_meta")),
+                           # E27: un agente anterior no los devuelve (None = no informado)
+                           features=[str(f)[:20] for f in (info.get("features") or [])][:10],
+                           links=info.get("links") if isinstance(info.get("links"), dict) else None,
+                           node_location=(info.get("location") or {}).get("id") if isinstance(info.get("location"), dict) else None)
+                self._targets[node_id] = {k: v for k, v in (info.get("targets") or {}).items() if isinstance(v, dict)}
+                if rec["node_location"] and n.get("location_id") and rec["node_location"] != n["location_id"]:
+                    rec.update(state="mismatch", detail=f"El nodo dice pertenecer a la ubicación {rec['node_location']!r}, "
+                                                        f"no a {n['location_id']!r}")
         except CoordinatorError as e:
             state = {"node_unreachable": "offline", "node_timeout": "offline", "unauthorized": "unauthorized",
                      "token_revoked": "unauthorized", "peer_not_allowed": "unauthorized",
                      "credentials_locked": "locked"}.get(e.code, "error")
             rec.update(state=state, detail=f"{e.code}: {e.message}", error_code=e.code, failed_call=call,
                        failed_phase=e.extra.get("phase"), failed_after_ms=e.extra.get("elapsed_ms"))
-        self._append(self._health, {k: v for k, v in rec.items() if k not in ("info", "interfaces")})
-        self.audit.record("remote.check", f"Nodo {node_id}: {rec['state']}", node_id=node_id, state=rec["state"], rtt_ms=rec["rtt_ms"])
+        self._append(self._health, {k: v for k, v in rec.items() if k not in ("info", "interfaces", "links")})
+        self._rotate(self._health)
+        # E27: la auditoría encadenada solo anota los CAMBIOS de estado de cada nodo (y la primera comprobación tras
+        # arrancar). Cada comprobación sigue en health.jsonl. Antes, con 50 nodos cada 30 s, eran ~120 MB al día.
+        if self._last_state.get(node_id) != rec["state"]:
+            self.audit.record("remote.check", f"Nodo {node_id}: {rec['state']}", node_id=node_id, state=rec["state"],
+                              rtt_ms=rec["rtt_ms"], previous=self._last_state.get(node_id))
+            self._last_state[node_id] = rec["state"]
         return rec
 
-    def run(self, node_id: str, target: str, request_id: Optional[str] = None) -> dict[str, Any]:
-        """Pide al nodo una consulta de su lista blanca. Si la respuesta se pierde, se recupera con el mismo request_id."""
+    def service_of(self, node_id: str, target: str) -> str:
+        """E27: identidad GLOBAL del servicio consultado, común a todos los nodos. Si el nodo declara ``service`` en su
+        lista se usa; si no, el NOMBRE DEL EQUIPO de destino (lo que el servicio ve como un mismo sitio)."""
+        t = (self._targets.get(node_id) or {}).get(target)
+        if t is None:
+            self.check(node_id)
+            t = (self._targets.get(node_id) or {}).get(target) or {}
+        if t.get("service"):
+            return str(t["service"])
+        dest = str(t.get("destination") or "")
+        host = urlsplit(dest).hostname if "://" in dest else dest.rpartition(":")[0] or dest
+        return (host or f"{node_id}:{target}").lower()
+
+    def run(self, node_id: str, target: str, request_id: Optional[str] = None, link: Optional[str] = None,
+            actor: str = "") -> dict[str, Any]:
+        """Pide al nodo una consulta de su lista blanca. Si la respuesta se pierde, se recupera con el mismo request_id.
+
+        E27: antes de enviar se comprueban (1) el estado del nodo y su ubicación, (2) la restricción GLOBAL del servicio
+        y (3) que ese identificador no se haya usado ya (registro de operaciones). Un resultado que no llega ni con el
+        reintento por el MISMO identificador queda INCIERTO y no se vuelve a enviar."""
         request_id = request_id or secrets.token_urlsafe(12)
+        n = self.registry.get(node_id)
+        if n.get("status") in ("revocado", "pausado", "retirado"):
+            raise CoordinatorError("node_" + {"revocado": "revoked", "pausado": "paused", "retirado": "removed"}[n["status"]],
+                                   f"El nodo {node_id} está {n['status']}: no se le envían consultas", 409)
+        service = self.service_of(node_id, target)
+        ok_loc, why = self.locations.permits(n.get("location_id"), service)
+        if not ok_loc:
+            self.audit.record("remote.job_refused", f"{node_id}/{target}: {why}", node_id=node_id, target=target, code="location")
+            raise CoordinatorError("location_not_permitted", f"No se consulta desde {node_id}: {why}", 403)
+        prev = self.ledger.begin(request_id, node_id, target, service, link, actor)
+        if prev is not None:
+            raise CoordinatorError("duplicate_operation",
+                                   f"La operación {request_id} ya consta ({prev.get('state')}): no se vuelve a enviar", 409,
+                                   {"operation": {k: prev.get(k) for k in ("op_id", "state", "node_id", "target", "ts")}})
+        try:
+            self.guard.admit(service)
+        except FleetError as e:
+            self.ledger.finish(request_id, "blocked", code=e.code)
+            raise CoordinatorError(e.code, e.message, e.status, e.extra)
         c = self._client(node_id)
         t0 = time.time()
-        body = {"target": target, "request_id": request_id}
+        body: dict[str, Any] = {"target": target, "request_id": request_id}
+        if link:
+            body["link"] = link
         try:
-            result, rtt = c.call("POST", "/jobs", body)
-        except CoordinatorError as e:
-            if e.code != "node_timeout":
-                self.audit.record("remote.job_failed", f"{node_id}/{target}: {e.code}", node_id=node_id, target=target, code=e.code)
-                raise
-            time.sleep(1.0)   # el nodo guarda el resultado por request_id: no se ejecuta dos veces
-            result, rtt = c.call("POST", "/jobs", body)
+            try:
+                result, rtt = c.call("POST", "/jobs", body)
+            except CoordinatorError as e:
+                if e.code != "node_timeout":
+                    # El nodo respondió con un rechazo (no ejecutó) o no se pudo conectar (no llegó): no es incierto,
+                    # salvo que se cortara ya enviada (fase «read»).
+                    st = "uncertain" if e.extra.get("phase") == "read" else "failed"
+                    self.ledger.finish(request_id, st, code=e.code)
+                    self.audit.record("remote.job_failed", f"{node_id}/{target}: {e.code}", node_id=node_id, target=target,
+                                      code=e.code, ledger=st)
+                    if e.code in ("target_cooling_down",):
+                        self.guard.note(service, "blocked_by_target", node_id, link, e.extra.get("retry_after_s"))
+                    raise
+                time.sleep(1.0)   # el nodo guarda el resultado por request_id: no se ejecuta dos veces
+                try:
+                    result, rtt = c.call("POST", "/jobs", body)
+                except CoordinatorError as e2:
+                    self.ledger.finish(request_id, "uncertain", code=e2.code,
+                                       reason="sin respuesta del nodo ni al recuperar con el mismo identificador")
+                    self.audit.record("remote.job_uncertain", f"{node_id}/{target}: resultado incierto", node_id=node_id,
+                                      target=target, request_id=request_id)
+                    raise CoordinatorError("operation_uncertain",
+                                           "Resultado DESCONOCIDO: no se reenvía. Se concilia leyendo los resultados del "
+                                           "nodo o lo resuelve una persona.", 409, {"op_id": request_id}) from e2
+        finally:
+            self.guard.release(service)
+        link_used = (result.get("link_used") or {}).get("link_id") if isinstance(result.get("link_used"), dict) else None
+        block = self.guard.note(service, result.get("outcome"), node_id, link_used,
+                                _num((result.get("http") or {}).get("retry_after")),
+                                (result.get("http") or {}).get("status") if isinstance(result.get("http"), dict) else None)
+        state = ("uncertain" if result.get("outcome") == "uncertain" else "blocked" if block else
+                 "ok" if result.get("ok") else "failed")
+        self.ledger.finish(request_id, state, outcome=result.get("outcome"), node_seq=result.get("seq"),
+                           link=link_used, replayed=bool(result.get("replayed")))
         rec = {"received_at": round(time.time(), 3), "coordinator": socket.gethostname(), "node_id": node_id,
-               "round_trip_ms": rtt, "requested_at": round(t0, 3), "result": result}
+               "round_trip_ms": rtt, "requested_at": round(t0, 3), "result": result, "service": service}
+        if block:
+            rec["service_blocked"] = block
         self._append(self._results, rec)
-        link = result.get("link") or {}
+        lk = result.get("link") or {}
         self.audit.record("remote.job", f"{node_id}/{target}: {result.get('outcome')}", node_id=node_id, target=target,
                           outcome=result.get("outcome"), node_seq=result.get("seq"), request_id=request_id,
-                          local_ip=link.get("local_ip"), egress_ip=link.get("egress_ip"),
-                          egress_verified=link.get("egress_verified"))
+                          local_ip=lk.get("local_ip"), egress_ip=lk.get("egress_ip"),
+                          egress_verified=lk.get("egress_verified"), link_id=link_used, service=service,
+                          service_blocked=bool(block))
         return rec
+
+    def reconcile(self, op_id: str) -> dict[str, Any]:
+        """E27: concilia una operación INCIERTA LEYENDO los resultados del nodo (nunca reenviándola)."""
+        op = self.ledger.ops.get(op_id)
+        if not op or op.get("state") != "uncertain":
+            raise CoordinatorError("not_uncertain", "Solo se concilian operaciones inciertas", 409)
+        res = self.fetch_results(op["node_id"], 0, 200).get("results") or []
+        hit = next((r for r in res if r.get("request_id") == op_id), None)
+        if hit is None:
+            return {"op_id": op_id, "state": "uncertain", "found": False,
+                    "detail": "El nodo no tiene ese resultado en su memoria: decide una persona (ejecutada/no_ejecutada)"}
+        st = "uncertain" if hit.get("outcome") == "uncertain" else ("ok" if hit.get("ok") else "failed")
+        if st != "uncertain":
+            self.ledger.finish(op_id, st, outcome=hit.get("outcome"), node_seq=hit.get("seq"), reconciled=True)
+        return {"op_id": op_id, "state": st, "found": True, "outcome": hit.get("outcome")}
 
     def fetch_results(self, node_id: str, since: int = 0, limit: int = 100) -> dict[str, Any]:
         payload, _ = self._client(node_id).call("GET", f"/results?since={int(since)}&limit={int(limit)}")
         return payload
 
+    def check_many(self, node_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """E27: comprueba varios nodos EN PARALELO (máximo MAX_PARALLEL_CHECKS a la vez). El resultado es el mismo que
+        llamar a check() con cada uno; solo cambia el tiempo total cuando hay nodos caídos."""
+        if len(node_ids) <= 1:
+            return {i: self.check(i) for i in node_ids}
+        with ThreadPoolExecutor(max_workers=min(self.MAX_PARALLEL_CHECKS, len(node_ids)),
+                                thread_name_prefix="cauce-check") as ex:
+            return dict(zip(node_ids, ex.map(self.check, node_ids)))
+
     def sweep(self, node_ids: Optional[list[str]] = None) -> dict[str, Any]:
         """Una pasada: comprueba cada nodo y ejecuta UNA vez cada destino de su lista. Sin reintentos ni conmutación."""
         out: dict[str, Any] = {"started_at": round(time.time(), 3), "nodes": []}
-        for n in self.registry.list():
-            if node_ids and n["id"] not in node_ids:
-                continue
-            chk = self.check(n["id"])
+        ids = [n["id"] for n in self.registry.list() if not node_ids or n["id"] in node_ids]
+        checks = self.check_many(ids)
+        for nid in ids:
+            n = {"id": nid}
+            chk = checks[nid]
             entry: dict[str, Any] = {"check": chk, "jobs": []}
             if chk["state"] == "online":
                 for target in chk["targets"]:
@@ -278,6 +442,25 @@ class Coordinator:
             out["nodes"].append(entry)
         out["finished_at"] = round(time.time(), 3)
         return out
+
+
+def _num(v: Any) -> Optional[float]:
+    try:
+        return float(v) if v not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+class _CountingClient(NodeClient):
+    """NodeClient que cuenta las peticiones (supervisión medible en el laboratorio de rendimiento)."""
+
+    def __init__(self, co: "Coordinator", url: str, token: str, timeout: float):
+        super().__init__(url, token, timeout)
+        self._co = co
+
+    def call(self, method: str, path: str, body: Optional[dict] = None, auth: bool = True):
+        self._co.calls += 1
+        return super().call(method, path, body, auth)
 
 
 def render_report(sweep: dict[str, Any], simulated: bool) -> str:

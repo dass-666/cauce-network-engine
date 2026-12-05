@@ -331,7 +331,7 @@ class CauceAPI:
             return remote_nodes_view(e.cfg["data_dir"], time.time())
 
         # --- E20 · gestión de nodos remotos: órdenes para el publicador (el motor no habla con los nodos) --------
-        def _order(op, node_id, body, **kw):
+        def _order(op, node_id, body, **kw):  # noqa: C901
             from . import nodos_remotos as NR
             actor = str(body.get("actor") or "operador")
             try:
@@ -345,11 +345,11 @@ class CauceAPI:
 
         @r("POST", P + "/remote-nodes")
         def remote_register(req, m, q, body):
-            extra = sorted(set(body) - {"id", "url", "name", "token", "actor"})
+            extra = sorted(set(body) - {"id", "url", "name", "token", "actor", "location_id"})
             if extra:
                 raise ApiError(400, "unsupported_field", f"Campo no admitido: {', '.join(extra)}")
             return _order("register", str(body.get("id") or ""), body, url=body.get("url"), name=body.get("name"),
-                          token=body.get("token"))
+                          token=body.get("token"), extra={"location_id": body.get("location_id")})
 
         @r("DELETE", P + r"/remote-nodes/(?P<nid>[a-z0-9_-]{2,32})")
         def remote_remove(req, m, q, body):
@@ -365,6 +365,57 @@ class CauceAPI:
             if extra:
                 raise ApiError(400, "unsupported_field", f"Campo no admitido: {', '.join(extra)}")
             return _order("queries", m["nid"], body, queries=body.get("action"), interval_s=body.get("interval_s"))
+
+        # --- E27 · administración de la flota (todo son ÓRDENES para el publicador; el motor no habla con los nodos) ---
+        def _only(body, allowed):
+            extra = sorted(set(body) - set(allowed) - {"actor"})
+            if extra:
+                raise ApiError(400, "unsupported_field", f"Campo no admitido: {', '.join(extra)}")
+
+        @r("POST", P + r"/remote-nodes/(?P<nid>[a-z0-9_-]{2,32})/revoke")
+        def remote_revoke(req, m, q, body):
+            _only(body, {"reason"})
+            return _order("revoke", m["nid"], body, extra={"reason": body.get("reason")})
+
+        @r("POST", P + r"/remote-nodes/(?P<nid>[a-z0-9_-]{2,32})/state")
+        def remote_state(req, m, q, body):
+            _only(body, {"action", "reason"})
+            if body.get("action") not in ("pause", "resume"):
+                raise ApiError(400, "invalid_request", "action: pause o resume")
+            op = "node_pause" if body["action"] == "pause" else "node_resume"
+            return _order(op, m["nid"], body, extra={"reason": body.get("reason")})
+
+        @r("POST", P + "/remote-locations")
+        def remote_location_add(req, m, q, body):
+            _only(body, {"id", "name", "authorized_by", "authorization_ref", "services", "expires_at"})
+            return _order("location_add", str(body.get("id") or ""), body, name=body.get("name"),
+                          extra={k: body.get(k) for k in ("authorized_by", "authorization_ref", "services", "expires_at")})
+
+        @r("POST", P + r"/remote-locations/(?P<lid>[a-z0-9_-]{2,32})/retire")
+        def remote_location_retire(req, m, q, body):
+            _only(body, {"reason"})
+            return _order("location_retire", m["lid"], body, extra={"reason": body.get("reason")})
+
+        # dos rutas literales (no un grupo «pause|resume»): las pruebas de cobertura de permisos recorren cada ruta
+        @r("POST", P + "/remote-fleet/pause")
+        def remote_fleet_pause(req, m, q, body):
+            _only(body, {"reason"})
+            return _order("fleet_pause", "flota", body, extra={"reason": body.get("reason")})
+
+        @r("POST", P + "/remote-fleet/resume")
+        def remote_fleet_resume(req, m, q, body):
+            _only(body, {"reason"})
+            return _order("fleet_resume", "flota", body, extra={"reason": body.get("reason")})
+
+        @r("POST", P + "/remote-fleet/services/lift")
+        def remote_service_lift(req, m, q, body):
+            _only(body, {"service"})
+            return _order("service_lift", "servicio", body, extra={"service": body.get("service")})
+
+        @r("POST", P + r"/remote-fleet/operations/(?P<op>[A-Za-z0-9_-]{8,64})/resolve")
+        def remote_op_resolve(req, m, q, body):
+            _only(body, {"decision"})
+            return _order("op_resolve", "operacion", body, extra={"op_id": m["op"], "decision": body.get("decision")})
 
         @r("GET", P + "/capabilities")
         def caps(req, m, q, body):

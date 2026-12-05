@@ -1,0 +1,6 @@
+# Copiar como wrangler.toml SOLO en el equipo de Diego, tras crear la cuenta gratuita (acción humana).
+# La clave NO va aquí: `npx wrangler secret put ECO_CLAVE` (pide el valor; no lo pegues en chats).
+name = "cauce-eco"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true          # URL https://cauce-eco.<subdominio>.workers.dev

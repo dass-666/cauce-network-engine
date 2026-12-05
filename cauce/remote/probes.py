@@ -81,7 +81,9 @@ def link_evidence(local_ip: Optional[str], remote: Optional[tuple], interfaces: 
     }
 
 
-def _open(host: str, port: int, timeout: float) -> tuple[socket.socket, dict[str, float]]:
+def _open(host: str, port: int, timeout: float, source_ip: Optional[str] = None) -> tuple[socket.socket, dict[str, float]]:
+    """Abre la conexión. Con ``source_ip`` (E27) el socket se ENLAZA a esa IP local antes de conectar: así se elige la
+    conexión física del nodo sin tocar la tabla de rutas del equipo. Solo se prueban direcciones de la misma familia."""
     lat: dict[str, float] = {}
     t0 = time.perf_counter()
     infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
@@ -90,7 +92,12 @@ def _open(host: str, port: int, timeout: float) -> tuple[socket.socket, dict[str
     # IPv6 sin ruta que a la IPv4 que sí responde). Cada intento reparte el tiempo de espera restante.
     t1 = time.perf_counter()
     last: Optional[OSError] = None
+    src_family = None
+    if source_ip:
+        src_family = socket.AF_INET6 if ":" in source_ip else socket.AF_INET
     for family, stype, proto, _canon, addr in infos[:4]:
+        if src_family is not None and family != src_family:
+            continue
         left = timeout - (time.perf_counter() - t1)
         if left <= 0:
             break
@@ -101,6 +108,8 @@ def _open(host: str, port: int, timeout: float) -> tuple[socket.socket, dict[str
             continue
         s.settimeout(left)
         try:
+            if source_ip:
+                s.bind((source_ip, 0))                # WinError 10049 / EADDRNOTAVAIL si la IP ya no existe
             s.connect(addr)
         except OSError as e:
             s.close()
@@ -131,11 +140,12 @@ def _classify(e: BaseException) -> tuple[str, str]:
     return "connect_failed", f"{e.__class__.__name__}"
 
 
-def tcp_connect(address: str, timeout: float, interfaces: Optional[Interfaces] = None) -> dict[str, Any]:
+def tcp_connect(address: str, timeout: float, interfaces: Optional[Interfaces] = None,
+                source_ip: Optional[str] = None) -> dict[str, Any]:
     host, _, port = address.rpartition(":")
     t0 = time.perf_counter()
     try:
-        s, lat = _open(host, int(port), timeout)
+        s, lat = _open(host, int(port), timeout, source_ip)
     except OSError as e:
         outcome, detail = _classify(e)
         return {"ok": False, "outcome": outcome, "detail": detail, "latency_ms": {"total": _ms(t0)},
@@ -162,7 +172,8 @@ def dns_resolve(host: str, timeout: float, interfaces: Optional[Interfaces] = No
 
 
 def http_query(url: str, method: str, timeout: float, return_body_bytes: int = 0,
-               interfaces: Optional[Interfaces] = None, ssl_context: Optional[ssl.SSLContext] = None) -> dict[str, Any]:
+               interfaces: Optional[Interfaces] = None, ssl_context: Optional[ssl.SSLContext] = None,
+               source_ip: Optional[str] = None) -> dict[str, Any]:
     if method not in ("GET", "HEAD"):
         raise ValueError("Solo GET o HEAD")
     u = urlsplit(url)
@@ -174,7 +185,7 @@ def http_query(url: str, method: str, timeout: float, return_body_bytes: int = 0
     link = link_evidence(None, None, interfaces)
     sock: Optional[socket.socket] = None
     try:
-        sock, lat = _open(host, port, timeout)
+        sock, lat = _open(host, port, timeout, source_ip)
         link = link_evidence(sock.getsockname()[0], sock.getpeername()[:2], interfaces)
         if tls:
             t1 = time.perf_counter()
@@ -234,9 +245,10 @@ def http_query(url: str, method: str, timeout: float, return_body_bytes: int = 0
 
 
 def egress_lookup(url: str, timeout: float, interfaces: Optional[Interfaces] = None,
-                  ssl_context: Optional[ssl.SSLContext] = None) -> dict[str, Any]:
+                  ssl_context: Optional[ssl.SSLContext] = None, source_ip: Optional[str] = None) -> dict[str, Any]:
     """Pregunta a un servidor PROPIO qué IP ve. Acepta cabecera X-Cauce-Observed-Ip, JSON {"ip": ...} o texto plano."""
-    r = http_query(url, "GET", timeout, return_body_bytes=256, interfaces=interfaces, ssl_context=ssl_context)
+    r = http_query(url, "GET", timeout, return_body_bytes=256, interfaces=interfaces, ssl_context=ssl_context,
+                   source_ip=source_ip)
     out = {"ok": False, "ip": None, "local_ip": r["link"]["local_ip"], "checked_at": round(time.time(), 3),
            "detail": r["detail"]}
     if r["outcome"] != "ok":
@@ -262,5 +274,7 @@ def system_interfaces() -> list[dict[str, Any]]:
     out = []
     for c in default_provider().discover():
         out.append({"name": c.name, "description": c.description, "kind": getattr(c.kind, "value", str(c.kind)),
-                    "ips": list(c.ipv4), "gateway": c.gateway})
+                    "ips": list(c.ipv4), "gateway": c.gateway,
+                    # E27: solo para reconocer la conexión declarada en links[].match.mac; /info no la publica
+                    "mac": getattr(c, "mac", None)})
     return out

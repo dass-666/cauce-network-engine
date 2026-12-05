@@ -40,6 +40,16 @@ DEFAULT_OWN_HOSTS = ["127.0.0.1", "localhost"]
 OWNER = "continuidad"
 
 
+def _salida(ip: Optional[str]) -> str:
+    """E27: clase de la IP que informó el servidor: «publica» (salida a internet demostrada), «privada» (el servidor
+    está en la misma red o es esta máquina: no demuestra salida) o «no_informada»."""
+    import ipaddress
+    try:
+        return "publica" if ipaddress.ip_address(str(ip)).is_global else "privada"
+    except ValueError:
+        return "no_informada"
+
+
 class ContinuidadError(Exception):
     def __init__(self, code: str, message: str, status: int = 400):
         super().__init__(message)
@@ -308,7 +318,11 @@ class ContinuityService:
         return {"configurada": v["configurada"], "activa": v["activa"], "estado": v["estado"],
                 "seleccionada": n(v["seleccionada"]), "respaldo": n(v["respaldo"]), "asignada": n(v["asignada"] or {}),
                 "usada_ultima": ({"name": u.get("name"), "kind": self._kind(u.get("id")), "age_s": u.get("age_s"),
-                                  "verificada": True} if u else None),
+                                  "verificada": True,
+                                  # E27: lo que vio el SERVIDOR (sin dar la IP): pública, privada o no informada
+                                  "salida_observada": u.get("salida_observada")} if u else None),
+                # E27: ¿las conexiones usadas salen a internet con IP públicas DISTINTAS? (solo con servidor propio externo)
+                "salidas_publicas": v.get("salidas_publicas"),
                 "coincide": bool(u and v["seleccionada"] and u.get("id") == v["seleccionada"].get("id")),
                 "conmutaciones": v["conmutaciones"], "detenida_por_limite": v["estado"] == "detenida_por_limite"}
 
@@ -324,6 +338,19 @@ class ContinuityService:
                     "source_ip": lease.local_ip if activa and c is not None else None,
                     "connection": {"id": c.id, "name": c.name, "kind": c.kind.value} if c is not None else None,
                     "own_hosts": sorted(self.own_hosts()), "conmutaciones": self.conmutaciones}
+
+    def _salidas_publicas(self) -> dict[str, Any]:
+        """E27: IP pública vista por el servidor propio EXTERNO para cada conexión usada (últimas consultas). Sirve
+        para distinguir «salió por el teléfono» de «salió por otra conexión con la misma salida». Sin IP en la vista
+        de lectura: solo si hay dos conexiones con salidas públicas distintas, iguales, o si falta evidencia."""
+        por: dict[str, str] = {}
+        for x in self.historial:
+            if x.get("tipo") == "consulta" and x.get("usada") and _salida(x.get("ip_vista")) == "publica":
+                por.setdefault(x["usada"], x["ip_vista"])
+        kinds = {self._kind(cid) or cid: ip for cid, ip in por.items()}
+        veredicto = ("sin_evidencia" if len(por) < 2 else
+                     "distintas" if len(set(por.values())) == len(por) else "alguna_igual")
+        return {"conexiones_con_salida_publica": sorted(k for k in kinds if k), "veredicto": veredicto}
 
     def _kind(self, cid) -> Optional[str]:
         c = self.e.connection(cid) if cid else None
@@ -345,7 +372,9 @@ class ContinuityService:
                 "seleccionada": {"id": p, "name": names.get(p)},
                 "asignada": {"id": lease.connection_id, "name": names.get(lease.connection_id)} if lease else None,
                 "usada_ultima": ({"id": ult.get("usada"), "name": names.get(ult.get("usada")), "ip": ult.get("ip_origen"),
-                                  "age_s": round(time.time() - ult["ts"], 1)} if ult and ult.get("usada") else None),
+                                  "age_s": round(time.time() - ult["ts"], 1),
+                                  "salida_observada": _salida(ult.get("ip_vista"))} if ult and ult.get("usada") else None),
+                "salidas_publicas": self._salidas_publicas(),
                 "conmutaciones": self.conmutaciones,
                 "principal_sana_desde_s": (round(time.time() - self._principal_ok_desde, 1)
                                            if self._principal_ok_desde else None),
