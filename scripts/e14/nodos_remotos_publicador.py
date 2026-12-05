@@ -53,7 +53,10 @@ QUERY_MIN_S, QUERY_DEFAULT_S = 60.0, 120.0
 CONFIG_FILE = "nodos_remotos_config.json"
 RESTRICTION_CODES = {"target_cooling_down", "rate_limited", "too_many_requests", "node_busy",
                      # E27: restricciones GLOBALES del coordinador (el servicio ya dijo basta en algún nodo)
-                     "service_restricted", "service_rate_limited", "location_not_permitted"}
+                     "service_restricted", "service_rate_limited"}
+# E27.1: falta una autorización o el estado no da garantías: se pausan las consultas del nodo con el motivo (no es un error)
+CONFIG_CODES = {"location_not_permitted", "service_limits_undeclared", "guard_state_invalid", "guard_storage_failed",
+                "ledger_state_invalid", "ledger_storage_failed", "locations_state_invalid", "storage_unavailable"}
 SKIP_CODES = {"duplicate_operation", "service_busy", "paused", "node_paused", "node_revoked"}   # E27: no son errores
 
 
@@ -466,6 +469,17 @@ class Publicador:
             self.co.guard.resume_all(str(o.get("actor") or ""))
             self._event("flota", "pausa", "Pausa general retirada (cada nodo conserva su propia pausa)")
             self._done(oid, op, nid, True, "ok", "Pausa general retirada")
+        elif op == "service_limits":
+            self.co.guard.set_limits(str(o.get("service")), dict(o.get("limits") or {}), str(o.get("authorization_ref") or ""),
+                                     str(o.get("actor") or ""))
+            self._event("flota", "servicio", f"Límites del servicio {o.get('service')} declarados "
+                                             f"(autorización: {o.get('authorization_ref')})")
+            self._done(oid, op, nid, True, "ok", "Límites declarados")
+        elif op == "guard_repair":
+            r = self.co.guard.repair(str(o.get("actor") or ""), str(o.get("reason") or ""))
+            self._event("flota", "pausa", "Estado de restricciones recuperado; TODO queda en pausa general hasta reanudar "
+                                          f"(archivo dañado apartado: {os.path.basename(r.get('aside') or '') or 'ninguno'})")
+            self._done(oid, op, nid, True, "ok", "Estado recuperado y en pausa general: revise antes de reanudar")
         elif op == "op_resolve":
             self.co.ledger.resolve(str(o.get("op_id")), str(o.get("decision")), str(o.get("actor") or ""))
             self._event("flota", "incierta", f"Operación {o.get('op_id')} resuelta a mano: {o.get('decision')}")
@@ -594,6 +608,11 @@ class Publicador:
                     code = getattr(e, "code", type(e).__name__)
                     if code in RESTRICTION_CODES:
                         self._pause_restriction(nid, c, f"{target}: {code}")
+                        break
+                    if code in CONFIG_CODES:
+                        c.update(queries=False, paused_by_restriction=False,
+                                 paused_reason=f"Pausadas: {target}: {code}. {getattr(e, 'message', '')}"[:300])
+                        self._event(nid, "consultas", f"Consultas pausadas: {code} ({target})")
                         break
                     if code == "operation_uncertain":
                         c.update(queries=False, paused_reason=f"Pausadas: la consulta {target} quedó con resultado "

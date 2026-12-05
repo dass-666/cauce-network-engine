@@ -412,6 +412,17 @@ class CauceAPI:
             _only(body, {"service"})
             return _order("service_lift", "servicio", body, extra={"service": body.get("service")})
 
+        @r("POST", P + "/remote-fleet/services/limits")
+        def remote_service_limits(req, m, q, body):
+            ks = {"service", "per_minute", "min_interval_s", "max_concurrent", "block_pause_s", "authorization_ref"}
+            _only(body, ks)
+            return _order("service_limits", "servicio", body, extra={k: body.get(k) for k in ks})
+
+        @r("POST", P + "/remote-fleet/guard/repair")
+        def remote_guard_repair(req, m, q, body):
+            _only(body, {"reason"})
+            return _order("guard_repair", "flota", body, extra={"reason": body.get("reason")})
+
         @r("POST", P + r"/remote-fleet/operations/(?P<op>[A-Za-z0-9_-]{8,64})/resolve")
         def remote_op_resolve(req, m, q, body):
             _only(body, {"decision"})

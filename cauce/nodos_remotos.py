@@ -38,7 +38,9 @@ ORDER_TTL_S = 600.0
 OPS = ("register", "remove", "rename", "queries",
        # E27: revocación y pausa de un nodo, ubicaciones autorizadas, restricciones globales e inciertas
        "revoke", "node_pause", "node_resume", "location_add", "location_retire", "service_lift", "fleet_pause",
-       "fleet_resume", "op_resolve")
+       "fleet_resume", "op_resolve",
+       # E27.1: límites DECLARADOS de un servicio (con su autorización) y recuperación del estado de restricciones
+       "service_limits", "guard_repair")
 SERVICE_RE = re.compile(r"^[a-z0-9]([a-z0-9.:_-]{0,251}[a-z0-9])?$")
 OPID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 MAX_NODES_SHOWN = 100            # E27: antes 20; el laboratorio de rendimiento usa hasta 50
@@ -121,7 +123,7 @@ def submit_order(data_dir: str, op: str, node_id: str, actor: str, *, url: Optio
             body["location_id"] = extra["location_id"]
     elif op == "rename":
         body["name"] = clean_name(name)
-    elif op in ("revoke", "node_pause", "location_retire", "fleet_pause"):
+    elif op in ("revoke", "node_pause", "location_retire", "fleet_pause", "guard_repair"):
         body["reason"] = clean_name((extra or {}).get("reason"))
         if not body["reason"]:
             raise OrderError("reason_required", "Indique el motivo (queda en la auditoría)")
@@ -144,6 +146,25 @@ def submit_order(data_dir: str, op: str, node_id: str, actor: str, *, url: Optio
         if not SERVICE_RE.match(sv):
             raise OrderError("invalid_service", "Servicio inválido")
         body["service"] = sv
+    elif op == "service_limits":
+        x = extra or {}
+        sv = str(x.get("service") or "").lower()
+        if not SERVICE_RE.match(sv):
+            raise OrderError("invalid_service", "Servicio inválido")
+        ref = " ".join(str(x.get("authorization_ref") or "").split())[:160]
+        if not ref:
+            raise OrderError("authorization_required", "Indique la referencia de la autorización del servicio")
+        lim = {}
+        for k, lo, hi in (("per_minute", 1, 600), ("min_interval_s", 0, 3600), ("max_concurrent", 1, 16),
+                          ("block_pause_s", 60, 7 * 86400)):
+            try:
+                v = float(x.get(k))
+            except (TypeError, ValueError):
+                raise OrderError("invalid_limits", f"Falta o no es un número: {k}")
+            if not lo <= v <= hi:
+                raise OrderError("invalid_limits", f"{k} entre {lo} y {hi}")
+            lim[k] = v
+        body.update(service=sv, limits=lim, authorization_ref=ref)
     elif op == "op_resolve":
         x = extra or {}
         if not OPID_RE.match(str(x.get("op_id") or "")) or x.get("decision") not in ("ejecutada", "no_ejecutada"):
@@ -425,7 +446,14 @@ def _fleet(v: Any) -> dict[str, Any]:
     g = v.get("guard") if isinstance(v.get("guard"), dict) else {}
     ops = v.get("operations") if isinstance(v.get("operations"), dict) else {}
     pa = g.get("paused_all") if isinstance(g.get("paused_all"), dict) else None
+    lims = g.get("limits") if isinstance(g.get("limits"), dict) else {}
     return {"reported": bool(v),
+            # E27.1: estado de restricciones inutilizable = NINGUNA consulta hasta recuperarlo
+            "guard_invalid": str(g.get("invalid"))[:200] if g.get("invalid") else None,
+            "limits": [{"service": str(k)[:80], **{x: _num(l.get(x)) for x in ("per_minute", "min_interval_s",
+                                                                                 "max_concurrent", "block_pause_s")},
+                        "authorization_ref": str(l.get("authorization_ref") or "")[:160]}
+                       for k, l in lims.items() if isinstance(l, dict)][:50],
             "paused_all": {"by": str(pa.get("by") or "")[:60], "reason": str(pa.get("reason") or "")[:200],
                            "at": _num(pa.get("at"))} if pa else None,
             "blocked_services": [{"service": str(k)[:80], "reason": str(b.get("reason") or "")[:60],
@@ -477,7 +505,7 @@ def status_view(data_dir: str, now: float) -> dict[str, Any]:
     return {"schema": "cauce.remote-nodes/1", "configured": True, "publisher": v["publisher"]["state"], "stale": v["stale"],
             "age_s": v["age_s"], "nodes": nodes, "history": hist, "events": v["events"],
             "locations": [{k: x[k] for k in ("id", "name", "status", "services", "nodes", "expires_at")} for x in v["locations"]],
-            "fleet": {"paused_all": bool(v["fleet"]["paused_all"]),
+            "fleet": {"paused_all": bool(v["fleet"]["paused_all"]), "guard_invalid": bool(v["fleet"].get("guard_invalid")),
                       "blocked_services": [b["service"] for b in v["fleet"]["blocked_services"]],
                       "uncertain_operations": len(v["fleet"]["uncertain"]),
                       "operations": v["fleet"]["operations"]}}

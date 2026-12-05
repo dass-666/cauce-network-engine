@@ -355,6 +355,11 @@ class Lab:
             for lid, name, by, ref in LOCATIONS:
                 self.order("location_add", lid, name=name, extra={"authorized_by": by, "authorization_ref": ref,
                                                                   "services": services})
+            # E27.1: sin límites declarados (con la referencia de su autorización) NINGÚN servicio admite consultas
+            for sv, lim in (("127.0.0.1", {"per_minute": 600, "min_interval_s": 0, "max_concurrent": 16, "block_pause_s": 60}),
+                            ("127.0.0.50", {"per_minute": 60, "min_interval_s": 0, "max_concurrent": 4, "block_pause_s": 300})):
+                self.order("service_limits", "servicio", extra={"service": sv, "authorization_ref": "lab E27: servicio propio",
+                                                                 **lim})
             errs: list = []
             th = []
             for nid, loc, *_ in NODES + ([(LEGACY_NODE[0], LEGACY_NODE[1])] if has_legacy else []):
@@ -634,6 +639,10 @@ class Lab:
             assert v["availability"]["display"] in ("disponible", "recuperado") and not v["links"]["reported"]
             rec = self.co.run("ronaldo-portatil", "salud")
             assert rec["result"]["ok"] and "link_used" not in rec["result"]
+            # E27.1: la recuperación POR LECTURA también funciona con el agente anterior (sin búsqueda por identificador)
+            lk = self.co.lookup("ronaldo-portatil", rec["result"]["request_id"])
+            assert lk["state"] == "found" and lk["result"]["request_id"] == rec["result"]["request_id"], lk
+            assert self.co.lookup("ronaldo-portatil", "no-existe-0001")["state"] == "unknown"
             # coordinador ANTERIOR (5c44077) hablando con un agente E27
             tok = self._token("ronaldo-pc", RAIZ, name="msi-anterior")
             code = ("import sys, json; from cauce.remote.coordinator import Coordinator; c = Coordinator(sys.argv[1]);"
@@ -647,7 +656,8 @@ class Lab:
             old = json.loads(p.stdout.strip().splitlines()[-1])
             assert old["check"] == "online" and old["ok"], old
             return {"agente_anterior_con_coordinador_E27": {"estado": v["availability"]["display"], "consulta": "ok",
-                                                            "conexiones": "no informadas (correcto)"},
+                                                            "conexiones": "no informadas (correcto)",
+                                                            "recuperacion_por_lectura": lk["state"]},
                     "coordinador_anterior_con_agente_E27": old, "commit_anterior": LEGACY_COMMIT}
         self.scenario(13, "Compatibilidad con agentes anteriores (5c44077) en los dos sentidos", s13)
 

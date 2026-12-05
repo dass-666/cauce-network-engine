@@ -1,0 +1,13 @@
+# Copiar como wrangler.toml SOLO en el equipo de Diego, tras crear la cuenta gratuita (acción humana; NO desplegado).
+# El secreto NO va aquí ni en ningún archivo del repositorio: `npx wrangler secret put SALUD_SECRETO` lo pide por teclado.
+name = "cauce-salud"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true            # URL https://cauce-salud.<subdominio>.workers.dev/v1/salud
+preview_urls = false          # sin URL de vista previa por versión
+
+# Cloudflare activa los registros (Workers Logs) por defecto en los Workers nuevos: aquí se APAGAN.
+[observability]
+enabled = false
+[observability.logs]
+invocation_logs = false

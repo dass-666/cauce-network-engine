@@ -22,6 +22,8 @@ Qué NO hace (a propósito)
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import threading
@@ -38,6 +40,16 @@ LIMITE = {429, 503}
 DENEGADO = {403, 451}
 DEFAULT_OWN_HOSTS = ["127.0.0.1", "localhost"]
 OWNER = "continuidad"
+# E27.1: secreto del servicio de salud propio (scripts/e27/servicio_salud). Se guarda con secrets_store (DPAPI en
+# Windows) con scripts/e27/guardar_secreto_salud.py; nunca va en la URL, en la configuración ni en las vistas.
+SECRETO_SALUD = "salud_secreto.bin"
+RUTA_SALUD = "/v1/salud"
+
+
+def firma_salud(secreto: str, metodo: str, t: int) -> str:
+    """Cabecera Authorization del servicio de salud: HMAC del instante, nunca el secreto (caduca en ±120 s)."""
+    msg = f"cauce.salud/1\n{metodo}\n{RUTA_SALUD}\n{t}".encode()
+    return f"CauceSalud t={t},f=" + hmac.new(secreto.encode(), msg, hashlib.sha256).hexdigest()
 
 
 def _salida(ip: Optional[str]) -> str:
@@ -134,6 +146,10 @@ class ContinuityService:
             u = urlsplit(str(obj))
             if u.scheme not in ("http", "https") or not u.hostname:
                 raise ContinuidadError("invalid_url", "El servicio debe ser una dirección http(s)")
+            if u.username or u.password or u.query or u.fragment:
+                # E27.1: ningún secreto en la URL (queda en registros, capturas e historial); va firmado en cabecera
+                raise ContinuidadError("secret_in_url", "La dirección no admite usuario, contraseña ni parámetros: la "
+                                                        "credencial del servicio va aparte (guardar_secreto_salud.py)")
             if u.hostname.lower() not in self.own_hosts():
                 raise ContinuidadError("target_not_allowed",
                                        f"{u.hostname} no es un servicio propio autorizado (continuity.own_hosts y "
@@ -246,7 +262,7 @@ class ContinuityService:
                     if conn is None:
                         raise ConnectFailed("la conexión desapareció del sistema")
                     r = self.e.network.request(conn, LabRequest("GET", self.cfg["objetivo"], timeout=5.0,
-                                                                headers={"X-Cauce-Consulta": "segura"}))
+                                                                headers=self._cabeceras()))
                 except (ConnectFailed, ResponseLost) as ex:
                     estado = Health.DOWN if conn is None else self.e.health.check(conn)
                     if estado == Health.DOWN and intento == 1 and lease.connection_id != cid:
@@ -274,7 +290,7 @@ class ContinuityService:
                                                   if res == "fallo_puntual" else "no hay respaldo sano")})
                 usada = self._conexion_por_ip(r.local_ip)
                 ent = {**base, "usada": usada, "ip_origen": r.local_ip, "ip_vista": r.observed_ip,
-                       "estado_http": r.status, "conmutada": conmutada}
+                       "estado_http": r.status, "conmutada": conmutada, "salud": self._es_salud(r)}
                 if r.local_ip != lease.local_ip:
                     self.cfg["activa"], self.estado = False, "detenida"
                     self.motivo = "El tráfico no salió por la conexión asignada: se detienen las consultas"
@@ -289,6 +305,73 @@ class ContinuityService:
                 if self.cfg["activa"]:
                     self.estado = "activa"
                 return self._anotar({**ent, "resultado": "ok" if r.status < 400 else f"http_{r.status}"})
+
+    # ------------------------------------------------------------------ E27.1 servicio de salud autenticado
+    def _secreto_path(self) -> Optional[str]:
+        return os.path.join(os.path.dirname(self.path), SECRETO_SALUD) if self.path else None
+
+    def _secreto(self) -> tuple[Optional[str], str]:
+        p = self._secreto_path()
+        if not p or not os.path.exists(p):
+            return None, "no_configurada"
+        try:
+            from .secrets_store import read_secret
+            v = read_secret(p).strip()
+        except (OSError, ValueError, UnicodeDecodeError):
+            return None, "ilegible"
+        return (v, "configurada") if len(v) >= 32 else (None, "ilegible")
+
+    def _cabeceras(self) -> dict[str, str]:
+        h = {"X-Cauce-Consulta": "segura"}
+        sec, _ = self._secreto()
+        if sec:
+            h["Authorization"] = firma_salud(sec, "GET", int(time.time()))
+        return h
+
+    @staticmethod
+    def _es_salud(r) -> bool:
+        """La respuesta es del servicio de salud propio (aceptó la firma) y no de otro equipo intermedio."""
+        if r.status != 200:
+            return False
+        try:
+            d = json.loads(r.body or b"{}")
+        except ValueError:
+            return False
+        return isinstance(d, dict) and d.get("schema") == "cauce.salud/1" and d.get("ok") is True
+
+    @staticmethod
+    def _externa(x: dict) -> bool:
+        """Consulta que llegó DE VERDAD a internet: el servicio de salud propio respondió y vio una IP pública. No exige
+        que cada conexión tenga una IP pública distinta (eso es la independencia, aparte)."""
+        return bool(x.get("salud")) and _salida(x.get("ip_vista")) == "publica" and x.get("resultado") == "ok"
+
+    def evidencias(self) -> dict[str, Any]:
+        """E27.1 · Tres preguntas SEPARADAS:
+        a) disponibilidad: ¿cada conexión usada llega al servicio de salud externo? (última consulta por conexión)
+        b) continuidad: ¿tras perder la conexión en uso, las consultas autorizadas siguieron por otra, verificada por el
+           socket y respondida por el servicio externo? NO depende de que las IP públicas sean distintas.
+        c) independencia de proveedor: ¿las conexiones salen por IP públicas distintas? Solo es un indicio (el proveedor
+           sigue siendo declarado) y no cuenta para la continuidad."""
+        hist = [x for x in reversed(list(self.historial))]                     # orden cronológico
+        disp: dict[str, str] = {}
+        for x in hist:
+            if x.get("tipo") == "consulta" and x.get("asignada"):
+                k = self._kind(x.get("usada") or x.get("asignada")) or "desconocida"
+                disp[k] = ("responde" if self._externa(x) else
+                           "responde_sin_servicio_externo" if x.get("resultado") == "ok" else "falla")
+        cont, pendiente = "sin_evidencia", None
+        for x in hist:
+            if x.get("resultado") in ("fallo_y_conmutacion", "conmutada_por_el_motor"):
+                pendiente = (x.get("conmutada") or {}).get("a") or x.get("a")
+            elif x.get("tipo") == "consulta" and x.get("resultado") == "sin_respaldo":
+                cont, pendiente = "interrumpida", None
+            elif x.get("tipo") == "consulta" and pendiente and x.get("usada") == pendiente:
+                if self._externa(x):
+                    cont, pendiente = "demostrada", None
+        sp = self._salidas_publicas()["veredicto"]
+        indep = {"distintas": "salidas_distintas", "alguna_igual": "misma_salida"}.get(sp, "sin_evidencia")
+        return {"disponibilidad": disp, "continuidad": cont, "independencia": indep,
+                "nota": "La independencia de proveedor es aparte y no es requisito de la continuidad."}
 
     def _cambios_del_motor(self, lease) -> None:
         """La caída confirmada por el sondeo de fondo mueve la ruta antes de la consulta: también es una conmutación."""
@@ -323,6 +406,8 @@ class ContinuityService:
                                   "salida_observada": u.get("salida_observada")} if u else None),
                 # E27: ¿las conexiones usadas salen a internet con IP públicas DISTINTAS? (solo con servidor propio externo)
                 "salidas_publicas": v.get("salidas_publicas"),
+                # E27.1: disponibilidad, continuidad e independencia, por separado (sin IP)
+                "evidencias": v.get("evidencias"), "credencial_salud": v.get("credencial_salud"),
                 "coincide": bool(u and v["seleccionada"] and u.get("id") == v["seleccionada"].get("id")),
                 "conmutaciones": v["conmutaciones"], "detenida_por_limite": v["estado"] == "detenida_por_limite"}
 
@@ -375,6 +460,7 @@ class ContinuityService:
                                   "age_s": round(time.time() - ult["ts"], 1),
                                   "salida_observada": _salida(ult.get("ip_vista"))} if ult and ult.get("usada") else None),
                 "salidas_publicas": self._salidas_publicas(),
+                "evidencias": self.evidencias(), "credencial_salud": self._secreto()[1],
                 "conmutaciones": self.conmutaciones,
                 "principal_sana_desde_s": (round(time.time() - self._principal_ok_desde, 1)
                                            if self._principal_ok_desde else None),

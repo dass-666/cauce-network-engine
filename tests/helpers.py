@@ -23,3 +23,16 @@ def sim_engine(service=None, links=None, **cfg_over):
     eng.refresh()
     eng.health.check_all(force=True)
     return eng, net
+
+
+# E27.1: un coordinador solo EJECUTA consultas desde nodos con domicilio autorizado y a servicios con límites DECLARADOS
+# (con la referencia de su autorización). Las pruebas lo declaran explícitamente, igual que haría una persona.
+LIMITES_LAB = {"per_minute": 600, "min_interval_s": 0.0, "max_concurrent": 16, "block_pause_s": 900.0}
+
+
+def autorizar_lab(co, services, loc="casa-pruebas", limits=None):
+    if co.locations.get(loc) is None:
+        co.locations.add(loc, "Domicilio de pruebas", "Titular ficticio", "autorización de prueba", ["*"])
+    for s in services:
+        co.guard.set_limits(s, dict(limits or LIMITES_LAB), "límites de laboratorio (pruebas)", "pruebas")
+    return loc

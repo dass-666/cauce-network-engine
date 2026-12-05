@@ -41,7 +41,7 @@ def run(out_dir: str) -> int:
         "targets": {
             "lab-ok": {"kind": "http_get", "url": base + "/ok", "return_body_bytes": 200},
             # E27: servicio propio declarado; un 429 bloquea ESE servicio en toda la flota, no los demás destinos
-            "lab-limite": {"kind": "http_get", "url": base + "/limit", "service": "lab-limitado"},
+            "lab-limite": {"kind": "http_get", "url": f"http://localhost:{lab.port}/limit", "service": "lab-limitado"},  # otro equipo (clave) que 127.0.0.1
             "lab-tcp": {"kind": "tcp_connect", "address": f"127.0.0.1:{lab.port}"},
             "lab-dns": {"kind": "dns_resolve", "host": "localhost"},
         },
@@ -90,7 +90,12 @@ def run(out_dir: str) -> int:
                     return 1
                 time.sleep(0.2)
         co = Coordinator(coord_dir)
-        co.registry.add("sim-nodo", url, token)
+        # E27.1: solo ejecutan los nodos con domicilio autorizado, y solo a servicios con límites declarados
+        co.locations.add("sim-casa", "Domicilio simulado", "Titular ficticio", "simulación local", ["*"])
+        for svc in ("127.0.0.1", "lab-limitado"):
+            co.guard.set_limits(svc, {"per_minute": 600, "min_interval_s": 0.0, "max_concurrent": 16,
+                                      "block_pause_s": 900.0}, "simulación local", "simulación")
+        co.registry.add("sim-nodo", url, token, location_id="sim-casa")
         sweep = co.sweep()
         jobs = {j["result"]["target"]: j["result"] for j in sweep["nodes"][0]["jobs"] if "result" in j}
         client = NodeClient(url, token)

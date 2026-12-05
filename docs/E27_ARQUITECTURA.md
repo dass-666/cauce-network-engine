@@ -39,12 +39,13 @@ Cauce Central (MSI: Network Engine 9380 + publicador + Monitor 8600)
 - Coordinador: revocar nodo (borra su credencial), pausar/reanudar nodo, pausa general, comprobaciones en paralelo
   (8 a la vez), auditoría solo en cambios de estado y rotación de `health.jsonl`.
 - Incorporación: `scripts/e27/incorporar_nodo.py` (comprobar, configurar, diagnosticar, version, retirar, restaurar).
-- Servicio eco propio fuera de la MSI para B/C: `scripts/e27/servicio_eco/`.
+- Servicio de salud propio fuera de la MSI para B/C (E27.1, autenticado por firma, sin desplegar): `scripts/e27/servicio_salud/`.
 
 ## 4. Las seis evidencias (no se mezclan)
 Adaptador disponible ≠ conectividad efectiva ≠ ruta elegida por NE ≠ interfaz que usó el socket ≠ continuidad del túnel
 ≠ salida pública vista por un servidor propio. Cada una tiene su campo; solo la última demuestra por dónde sale a
-internet. Ver `docs/E27_SERVICIO_ECO_B_C.md`.
+internet. E27.1 separa además disponibilidad, continuidad (sin exigir IP públicas distintas) e independencia: ver
+`docs/E27_SERVICIO_SALUD_B_C.md`.
 
 ## 5. Seguridad (fase 8)
 | Control | Cómo | Evidencia |

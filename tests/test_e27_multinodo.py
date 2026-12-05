@@ -13,6 +13,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from cauce import nodos_remotos as NR
+from helpers import LIMITES_LAB, autorizar_lab  # noqa: F401
 from cauce.remote import nodeconfig
 from cauce.remote.agent import NodeAgent
 from cauce.remote.coordinator import Coordinator, CoordinatorError, NodeClient
@@ -234,10 +235,14 @@ class FleetTest(unittest.TestCase):
         self.clock.t = 1000
         loc.retire("casa-x", "fin")
         self.assertFalse(loc.permits("casa-x", "svc")[0])
-        self.assertEqual(loc.permits(None, "svc"), (True, "sin_ubicacion"))
+        ok, why = loc.permits(None, "svc")              # E27.1: sin domicilio, solo supervisión (nunca ejecución)
+        self.assertFalse(ok)
+        self.assertIn("solo supervisión", why)
 
     def test_bloqueo_global_persistente_y_limites(self):
-        g = ServiceGuard(self.d, self.clock, limits={"svc": {"per_minute": 2, "min_interval_s": 0, "max_concurrent": 1}})
+        g = ServiceGuard(self.d, self.clock)
+        g.set_limits("svc", {"per_minute": 2, "min_interval_s": 0, "max_concurrent": 1, "block_pause_s": 900},
+                     "autorización del servicio (prueba)", "op")          # declarados y guardados: sobreviven al reinicio
         g.admit("svc")
         with self.assertRaises(FleetError) as cm:
             g.admit("svc")
@@ -338,6 +343,7 @@ class AgentCoordinatorE27Test(unittest.TestCase):
         self.agents = []
         self.co = Coordinator(os.path.join(self.tmp, "coord"))
         self.co.locations.add("casa-a", "Casa A", "Titular", "doc", ["127.0.0.1"])
+        self.co.guard.set_limits("127.0.0.1", dict(LIMITES_LAB), "límites de laboratorio (pruebas)", "pruebas")
         for nid in ("na", "nb"):
             cfg = nodeconfig.load(overrides={
                 "node_id": nid, "data_dir": os.path.join(self.tmp, nid), "location": {"id": "casa-a", "name": "Casa A"},

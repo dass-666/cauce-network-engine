@@ -226,7 +226,8 @@ class Coordinator:
         self._health = os.path.join(self.dir, "health.jsonl")
         # E27: ubicaciones autorizadas, restricciones globales por servicio y registro de operaciones
         self.locations = LocationRegistry(self.dir)
-        self.guard = ServiceGuard(self.dir)
+        # el historial de operaciones delata un service_guard.json borrado (falla cerrado en vez de «sin bloqueos»)
+        self.guard = ServiceGuard(self.dir, history_marker=os.path.join(self.dir, "operations.jsonl"))
         self.ledger = OperationLedger(self.dir)
         self._targets: dict[str, dict[str, Any]] = {}      # último /info de cada nodo: destino -> {kind, destination, service}
         self.calls = 0                                      # peticiones HTTP a nodos (para medir la supervisión)
@@ -305,83 +306,140 @@ class Coordinator:
     def service_of(self, node_id: str, target: str) -> str:
         """E27: identidad GLOBAL del servicio consultado, común a todos los nodos. Si el nodo declara ``service`` en su
         lista se usa; si no, el NOMBRE DEL EQUIPO de destino (lo que el servicio ve como un mismo sitio)."""
+        return self.service_keys(node_id, target)[0]
+
+    def service_keys(self, node_id: str, target: str) -> list[str]:
+        """E27.1: TODAS las claves con las que se bloquea un destino: el servicio declarado y el equipo de destino. Así
+        un bloqueo no se esquiva declarando otro nombre de servicio, ni desde otro nodo, conexión o identidad."""
         t = (self._targets.get(node_id) or {}).get(target)
         if t is None:
-            self.check(node_id)
-            t = (self._targets.get(node_id) or {}).get(target) or {}
-        if t.get("service"):
-            return str(t["service"])
+            chk = self.check(node_id)
+            if node_id not in self._targets:
+                raise CoordinatorError("node_unreachable" if chk["state"] == "offline" else "node_not_ready",
+                                       f"No se conoce la lista de destinos del nodo {node_id} ({chk['state']}): no se envía nada",
+                                       503)
+            t = self._targets[node_id].get(target)
+            if t is None:
+                raise CoordinatorError("unknown_target", "Destino no incluido en la lista blanca de este nodo", 404)
         dest = str(t.get("destination") or "")
-        host = urlsplit(dest).hostname if "://" in dest else dest.rpartition(":")[0] or dest
-        return (host or f"{node_id}:{target}").lower()
+        host = (urlsplit(dest).hostname if "://" in dest else dest.rpartition(":")[0] or dest) or ""
+        keys = [str(t["service"]).lower()] if t.get("service") else []
+        keys.append((host or f"{node_id}:{target}").lower())
+        return list(dict.fromkeys(keys))
+
+    LOOKUP_ATTEMPTS = 3
+    LOOKUP_PAUSE_S = 1.0
+
+    def lookup(self, node_id: str, request_id: str) -> dict[str, Any]:
+        """E27.1: busca el resultado de ``request_id`` LEYENDO el nodo (GET), nunca reenviando la consulta.
+        Devuelve {"state": "found"|"in_progress"|"unknown", "result": ...}. Con un agente anterior (sin búsqueda por
+        identificador) lee los últimos resultados y filtra aquí."""
+        c = self._client(node_id, timeout=10.0)
+        try:
+            payload, _ = c.call("GET", f"/results?request_id={request_id}")
+            st = payload.get("state")
+            if st in ("found", "in_progress", "unknown"):
+                return {"state": st, "result": payload.get("result")}
+        except CoordinatorError as e:
+            if e.code != "unsupported_parameter":
+                raise
+        info, _ = c.call("GET", "/info")
+        last = int(info.get("last_seq") or 0)
+        payload, _ = c.call("GET", f"/results?since={max(0, last - 200)}&limit=200")
+        hit = next((r for r in payload.get("results") or [] if r.get("request_id") == request_id), None)
+        return {"state": "found" if hit else "unknown", "result": hit}
+
+    def _recover_by_read(self, node_id: str, request_id: str) -> Optional[dict[str, Any]]:
+        """Tras perder la respuesta: unas pocas LECTURAS espaciadas. None si el resultado sigue sin conocerse."""
+        for i in range(self.LOOKUP_ATTEMPTS):
+            time.sleep(self.LOOKUP_PAUSE_S)
+            try:
+                found = self.lookup(node_id, request_id)
+            except CoordinatorError:
+                continue
+            if found["state"] == "found" and isinstance(found.get("result"), dict):
+                return found["result"]
+        return None
 
     def run(self, node_id: str, target: str, request_id: Optional[str] = None, link: Optional[str] = None,
             actor: str = "") -> dict[str, Any]:
-        """Pide al nodo una consulta de su lista blanca. Si la respuesta se pierde, se recupera con el mismo request_id.
+        """Pide al nodo una consulta de su lista blanca.
 
-        E27: antes de enviar se comprueban (1) el estado del nodo y su ubicación, (2) la restricción GLOBAL del servicio
-        y (3) que ese identificador no se haya usado ya (registro de operaciones). Un resultado que no llega ni con el
-        reintento por el MISMO identificador queda INCIERTO y no se vuelve a enviar."""
+        E27/E27.1, en este orden y fallando cerrado:
+        1. estado del nodo y su domicilio (sin domicilio registrado: solo supervisión, no ejecuta);
+        2. registro de la operación ANTES de enviar (identificador ya usado -> no se envía);
+        3. permiso GLOBAL del servicio (bloqueos, límites declarados y cupos, compartidos entre procesos);
+        4. envío UNA vez. Si la respuesta se pierde, se recupera LEYENDO el nodo (GET por identificador), nunca
+           reenviando el POST; si no aparece, queda INCIERTA;
+        5. una restricción del servicio se registra ANTES de liberar el permiso de ejecución."""
         request_id = request_id or secrets.token_urlsafe(12)
         n = self.registry.get(node_id)
         if n.get("status") in ("revocado", "pausado", "retirado"):
             raise CoordinatorError("node_" + {"revocado": "revoked", "pausado": "paused", "retirado": "removed"}[n["status"]],
                                    f"El nodo {node_id} está {n['status']}: no se le envían consultas", 409)
-        service = self.service_of(node_id, target)
-        ok_loc, why = self.locations.permits(n.get("location_id"), service)
+        keys = self.service_keys(node_id, target)
+        service = keys[0]
+        ok_loc, why = self.locations.permits(n.get("location_id"), keys)
         if not ok_loc:
             self.audit.record("remote.job_refused", f"{node_id}/{target}: {why}", node_id=node_id, target=target, code="location")
             raise CoordinatorError("location_not_permitted", f"No se consulta desde {node_id}: {why}", 403)
-        prev = self.ledger.begin(request_id, node_id, target, service, link, actor)
+        try:
+            prev = self.ledger.begin(request_id, node_id, target, service, link, actor)
+        except FleetError as e:
+            raise CoordinatorError(e.code, e.message, e.status, e.extra) from e
         if prev is not None:
             raise CoordinatorError("duplicate_operation",
                                    f"La operación {request_id} ya consta ({prev.get('state')}): no se vuelve a enviar", 409,
                                    {"operation": {k: prev.get(k) for k in ("op_id", "state", "node_id", "target", "ts")}})
         try:
-            self.guard.admit(service)
+            lease = self.guard.admit(keys)
         except FleetError as e:
-            self.ledger.finish(request_id, "blocked", code=e.code)
+            self._finish(request_id, "blocked", code=e.code)
             raise CoordinatorError(e.code, e.message, e.status, e.extra)
         c = self._client(node_id)
         t0 = time.time()
         body: dict[str, Any] = {"target": target, "request_id": request_id}
         if link:
             body["link"] = link
+        block = None
         try:
             try:
                 result, rtt = c.call("POST", "/jobs", body)
             except CoordinatorError as e:
-                if e.code != "node_timeout":
-                    # El nodo respondió con un rechazo (no ejecutó) o no se pudo conectar (no llegó): no es incierto,
-                    # salvo que se cortara ya enviada (fase «read»).
-                    st = "uncertain" if e.extra.get("phase") == "read" else "failed"
-                    self.ledger.finish(request_id, st, code=e.code)
+                sent = e.code == "node_timeout" or e.extra.get("phase") == "read"
+                if not sent:
+                    # El nodo respondió con un rechazo (no ejecutó) o no se pudo conectar (no llegó): no es incierto.
+                    self._finish(request_id, "failed", code=e.code)
                     self.audit.record("remote.job_failed", f"{node_id}/{target}: {e.code}", node_id=node_id, target=target,
-                                      code=e.code, ledger=st)
+                                      code=e.code, ledger="failed")
                     if e.code in ("target_cooling_down",):
-                        self.guard.note(service, "blocked_by_target", node_id, link, e.extra.get("retry_after_s"))
+                        self.guard.note(keys, "blocked_by_target", node_id, link, e.extra.get("retry_after_s"))
                     raise
-                time.sleep(1.0)   # el nodo guarda el resultado por request_id: no se ejecuta dos veces
-                try:
-                    result, rtt = c.call("POST", "/jobs", body)
-                except CoordinatorError as e2:
-                    self.ledger.finish(request_id, "uncertain", code=e2.code,
-                                       reason="sin respuesta del nodo ni al recuperar con el mismo identificador")
+                # Respuesta perdida con la consulta ya enviada: se LEE el nodo; NUNCA se reenvía el POST.
+                recovered = self._recover_by_read(node_id, request_id)
+                if recovered is None:
+                    self._finish(request_id, "uncertain", code=e.code,
+                                 reason="respuesta perdida y el nodo no muestra el resultado al leerlo")
                     self.audit.record("remote.job_uncertain", f"{node_id}/{target}: resultado incierto", node_id=node_id,
                                       target=target, request_id=request_id)
                     raise CoordinatorError("operation_uncertain",
                                            "Resultado DESCONOCIDO: no se reenvía. Se concilia leyendo los resultados del "
-                                           "nodo o lo resuelve una persona.", 409, {"op_id": request_id}) from e2
+                                           "nodo o lo resuelve una persona.", 409, {"op_id": request_id}) from e
+                result, rtt = dict(recovered, recovered_by_read=True), None
+            link_used = (result.get("link_used") or {}).get("link_id") if isinstance(result.get("link_used"), dict) else None
+            http = result.get("http") if isinstance(result.get("http"), dict) else {}
+            # la restricción consta en disco ANTES de soltar el permiso: ningún otro proceso puede colarse entre medias
+            block = self.guard.note(keys, result.get("outcome"), node_id, link_used, _num(http.get("retry_after")),
+                                    http.get("status"))
+        except FleetError as e:
+            self._finish(request_id, "uncertain", code=e.code, reason="no se pudo registrar el resultado del servicio")
+            raise CoordinatorError(e.code, e.message, e.status, {"op_id": request_id}) from e
         finally:
-            self.guard.release(service)
-        link_used = (result.get("link_used") or {}).get("link_id") if isinstance(result.get("link_used"), dict) else None
-        block = self.guard.note(service, result.get("outcome"), node_id, link_used,
-                                _num((result.get("http") or {}).get("retry_after")),
-                                (result.get("http") or {}).get("status") if isinstance(result.get("http"), dict) else None)
+            self.guard.release(keys, lease)
         state = ("uncertain" if result.get("outcome") == "uncertain" else "blocked" if block else
                  "ok" if result.get("ok") else "failed")
-        self.ledger.finish(request_id, state, outcome=result.get("outcome"), node_seq=result.get("seq"),
-                           link=link_used, replayed=bool(result.get("replayed")))
+        self._finish(request_id, state, outcome=result.get("outcome"), node_seq=result.get("seq"),
+                     link=link_used, replayed=bool(result.get("replayed")))
         rec = {"received_at": round(time.time(), 3), "coordinator": socket.gethostname(), "node_id": node_id,
                "round_trip_ms": rtt, "requested_at": round(t0, 3), "result": result, "service": service}
         if block:
@@ -395,19 +453,27 @@ class Coordinator:
                           service_blocked=bool(block))
         return rec
 
+    def _finish(self, op_id: str, state: str, **summary: Any) -> None:
+        try:
+            self.ledger.finish(op_id, state, **summary)
+        except OSError as e:
+            raise CoordinatorError("ledger_storage_failed", "No se pudo anotar el resultado de la operación: el registro "
+                                   "queda bloqueado y no se envía nada más hasta recuperarlo.", 503,
+                                   {"op_id": op_id, "state": state}) from e
+
     def reconcile(self, op_id: str) -> dict[str, Any]:
         """E27: concilia una operación INCIERTA LEYENDO los resultados del nodo (nunca reenviándola)."""
         op = self.ledger.ops.get(op_id)
         if not op or op.get("state") != "uncertain":
             raise CoordinatorError("not_uncertain", "Solo se concilian operaciones inciertas", 409)
-        res = self.fetch_results(op["node_id"], 0, 200).get("results") or []
-        hit = next((r for r in res if r.get("request_id") == op_id), None)
+        found = self.lookup(op["node_id"], op_id)
+        hit = found.get("result") if found["state"] == "found" else None
         if hit is None:
-            return {"op_id": op_id, "state": "uncertain", "found": False,
-                    "detail": "El nodo no tiene ese resultado en su memoria: decide una persona (ejecutada/no_ejecutada)"}
+            return {"op_id": op_id, "state": "uncertain", "found": False, "node_state": found["state"],
+                    "detail": "El nodo no muestra ese resultado: decide una persona (ejecutada/no_ejecutada)"}
         st = "uncertain" if hit.get("outcome") == "uncertain" else ("ok" if hit.get("ok") else "failed")
         if st != "uncertain":
-            self.ledger.finish(op_id, st, outcome=hit.get("outcome"), node_seq=hit.get("seq"), reconciled=True)
+            self._finish(op_id, st, outcome=hit.get("outcome"), node_seq=hit.get("seq"), reconciled=True)
         return {"op_id": op_id, "state": st, "found": True, "outcome": hit.get("outcome")}
 
     def fetch_results(self, node_id: str, since: int = 0, limit: int = 100) -> dict[str, Any]:

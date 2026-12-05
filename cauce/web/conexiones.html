@@ -280,7 +280,11 @@ function render(d) {
     <span>Asignada ahora</span><span><b>${esc((ct.asignada || {}).name || "—")}</b> <small>(la ruta de las consultas)</small></span>
     <span>Realmente usada</span><span data-usada="${same ? "principal" : "otra"}">${ct.usada_ultima ? `<b>${esc(ct.usada_ultima.name || "?")}</b> ${same ? tag(["ok","= seleccionada"]) : tag(["warn","≠ seleccionada"])} <small>IP de origen ${esc(ct.usada_ultima.ip)} · ${ago(ct.usada_ultima.age_s)} (verificada en el socket)</small>` : "<small>aún sin consultas</small>"}</span>
     <span>Conmutaciones</span><span>${esc(ct.conmutaciones || 0)}${ct.principal_sana_desde_s != null && ct.asignada && ct.principal && ct.asignada.id !== ct.principal.id ? ` · <small>la principal lleva ${esc(ct.principal_sana_desde_s)} s sana; vuelve a los ${esc(ct.retorno_s)} s</small>` : ""}</span>
-    <span>Servicios propios</span><span><small>${esc((ct.own_hosts || []).join(", ") || "ninguno autorizado")}</small></span></div>`;
+    <span>Servicios propios</span><span><small>${esc((ct.own_hosts || []).join(", ") || "ninguno autorizado")}</small></span>
+    <span>Credencial del servicio de salud</span><span data-credencial="${esc(ct.credencial_salud || "")}">${tag({configurada:["ok","configurada"], no_configurada:["gray","no configurada"], ilegible:["bad","ilegible"]}[ct.credencial_salud] || ["gray","—"])} <small>(nunca se muestra; va firmada en cabecera, no en la dirección)</small></span>
+    ${ct.evidencias ? `<span>a) Disponibilidad</span><span data-ev="disponibilidad">${Object.entries(ct.evidencias.disponibilidad || {}).map(([k, v]) => `${esc(k)}: ${tag(v === "responde" ? ["ok","llega al servicio externo"] : v === "falla" ? ["bad","falla"] : ["warn","responde sin servicio externo"])}`).join(" ") || "<small>sin consultas</small>"}</span>
+    <span>b) Continuidad</span><span data-ev="continuidad">${tag({demostrada:["ok","demostrada"], interrumpida:["bad","interrumpida"]}[ct.evidencias.continuidad] || ["gray","sin evidencia"])} <small>(no exige IP públicas distintas)</small></span>
+    <span>c) Independencia</span><span data-ev="independencia">${tag({salidas_distintas:["ok","salidas distintas"], misma_salida:["warn","misma salida"]}[ct.evidencias.independencia] || ["gray","sin evidencia"])} <small>(aparte; el proveedor sigue siendo declarado)</small></span>` : ""}</div>`;
   document.getElementById("cOn").disabled = !!ct.activa; document.getElementById("cOff").disabled = !ct.activa;
   document.getElementById("contHist").innerHTML = (ct.historial || []).map(x => `<tr><td><small>${new Date(x.ts * 1000).toLocaleTimeString()}</small></td>
     <td>${esc(x.seleccionada_name || "—")}</td><td>${esc(x.asignada_name || (x.a_name ? "→ " + x.a_name : "—"))}</td><td>${esc(x.usada_name || "—")}${x.ip_origen ? `<br><small>${esc(x.ip_origen)}</small>` : ""}</td>
@@ -352,9 +356,20 @@ function fleetBar(r) {
     <b>${esc(nodes.length)}</b> nodo(s): ${tag(["ok", cnt("disponible") + cnt("recuperado") + " disponibles"])} ${tag(["warn", cnt("degradado") + cnt("recuperando") + " degradados/recuperándose"])} ${tag(["bad", cnt("desconectado") + " desconectados"])}
     · <b>${esc(links)}</b> conexión(es) física(s)${ldown ? " " + tag(["bad", ldown + " caídas"]) : ""}
     <span style="margin-left:auto">${f.paused_all ? `<button onclick="fleetAct('resume')">Reanudar todas las consultas</button>` : `<button onclick="fleetAct('pause')">Pausar TODAS las consultas</button>`}</span></div>`;
+  if (f.guard_invalid) h += `<p data-restricciones-invalidas style="border:2px solid #b00;padding:6px">${tag(["bad","NINGUNA CONSULTA"])}
+    <b>Estado de restricciones inutilizable:</b> ${esc(f.guard_invalid)}. Ningún nodo consulta nada hasta recuperarlo.
+    <button onclick="guardRepair()">Recuperar estado de restricciones</button> <small>(aparta el archivo dañado y deja todo en pausa general)</small></p>`;
   if (f.paused_all) h += `<p data-pausa-general>${tag(["warn","PAUSA GENERAL"])} <small>${esc(f.paused_all.by)}: ${esc(f.paused_all.reason)}</small></p>`;
   (f.blocked_services || []).forEach(b => h += `<p data-servicio-restringido="${esc(b.service)}">${tag(["warn","Servicio restringido"])} <b>${esc(b.service)}</b> <small>${esc(b.reason)} en ${esc(b.node_id)}${b.link_id ? "/" + esc(b.link_id) : ""}; no se consulta desde NINGÚN nodo ni conexión${b.remaining_s != null ? " durante " + Math.round(b.remaining_s) + " s más" : ""}</small>
     <button onclick="liftSvc('${esc(b.service)}')">Levantar restricción</button></p>`);
+  h += `<details style="margin:6px 0"><summary>Límites de los servicios (${(f.limits || []).length} declarado(s))</summary>
+    <p class="muted" style="margin:4px 0">Un servicio sin límites declarados NO se consulta. Use los que permite la autorización real del servicio.</p>
+    ${(f.limits || []).map(l => `<div data-limite="${esc(l.service)}"><b>${esc(l.service)}</b> <small>${esc(l.per_minute)}/min · ${esc(l.max_concurrent)} a la vez ·
+      intervalo ${esc(l.min_interval_s)} s · pausa ante restricción ${esc(l.block_pause_s)} s · autorización: ${esc(l.authorization_ref)}</small></div>`).join("")}
+    <div class="row" style="margin-top:6px"><label>Servicio <input id="slSvc" size="18"></label><label>Por minuto <input id="slMin" size="4"></label>
+      <label>Intervalo s <input id="slGap" size="4" value="0"></label><label>Simultáneas <input id="slCon" size="3" value="1"></label>
+      <label>Pausa s <input id="slPause" size="5" value="900"></label><label>Autorización (referencia) <input id="slRef" size="24"></label>
+      <button onclick="svcLimits()">Declarar límites</button></div></details>`;
   (f.uncertain || []).forEach(o => h += `<p data-incierta="${esc(o.op_id)}">${tag(["bad","Resultado incierto"])} <small>${esc(o.node_id)} / ${esc(o.target)} (${esc(o.op_id)}): ${esc(o.reason)}. No se reenvía.</small>
     <button onclick="resolveOp('${esc(o.op_id)}','ejecutada')">Consta como ejecutada</button> <button onclick="resolveOp('${esc(o.op_id)}','no_ejecutada')">No se ejecutó</button></p>`);
   return h;
@@ -449,6 +464,11 @@ async function fleetAct(a) { let reason = "";
   await api("POST", `/remote-fleet/${a}`, { reason, actor: "pantalla Conexiones" }); toast(a === "pause" ? "Pausando todo…" : "Reanudando…"); refresh(); }
 async function liftSvc(svc) { if (!confirm(`¿Levantar la restricción de ${svc}? Las consultas pausadas siguen pausadas hasta que las reanude.`)) return;
   await api("POST", "/remote-fleet/services/lift", { service: svc, actor: "pantalla Conexiones" }); refresh(); }
+async function guardRepair() { const why = prompt("Motivo (queda en la auditoría). Todo quedará en pausa general hasta que lo reanude:"); if (!why) return;
+  await api("POST", "/remote-fleet/guard/repair", { reason: why, actor: "pantalla Conexiones" }); toast("Recuperando…"); refresh(); }
+async function svcLimits() { const g = id => document.getElementById(id).value.trim();
+  await api("POST", "/remote-fleet/services/limits", { service: g("slSvc"), per_minute: g("slMin"), min_interval_s: g("slGap"), max_concurrent: g("slCon"),
+    block_pause_s: g("slPause"), authorization_ref: g("slRef"), actor: "pantalla Conexiones" }); toast("Declarando límites…"); refresh(); }
 async function resolveOp(op, d) { if (!confirm(`¿Confirma que la operación ${op} ${d === "ejecutada" ? "SÍ" : "NO"} se ejecutó? No se reenvía nada.`)) return;
   await api("POST", `/remote-fleet/operations/${op}/resolve`, { decision: d, actor: "pantalla Conexiones" }); refresh(); }
 async function remQ(id, action) { await api("POST", `/remote-nodes/${id}/queries`, { action, actor: "pantalla Conexiones" }); toast(action === "start" ? "Activando consultas…" : "Pausando consultas…"); refresh(); }

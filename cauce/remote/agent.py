@@ -45,9 +45,11 @@ INTERFACES_MAX_AGE_S = 300.0     # más antigua que esto, la medición no se usa
 # Al arrancar NO se espera a la primera medición: el servidor atiende enseguida y responde «pending» hasta que llegue.
 _REQ_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 JOB_FIELDS = {"target", "request_id", "link"}     # E27: «link» opcional (id de conexión del nodo o «auto»)
-FEATURES = ["links", "ops_journal", "location"]   # E27: el coordinador detecta así un agente multiconexión
+FEATURES = ["links", "ops_journal", "location", "request_lookup"]   # E27: el coordinador detecta así un agente multiconexión
 RESULTS_ROTATE_BYTES = 5_000_000
 RESULTS_KEEP_LINES = 2000
+# E27.1: índice de identificadores YA usados. No se recorta al rotar results.jsonl: la protección contra duplicados no
+# caduca. Cada línea ~120 bytes (unos 12 MB por cada 100 000 consultas).
 
 
 class NodeError(Exception):
@@ -93,13 +95,18 @@ class NodeAgent:
         self.audit = AuditLog(os.path.join(d, "node-audit.jsonl"))
         self._results_path = os.path.join(d, "results.jsonl")
         self._ops_path = os.path.join(d, "ops.jsonl")
+        self._index_path = os.path.join(d, "requests.idx.jsonl")
+        self._cooldown_path = os.path.join(d, "cooldowns.json")
+        # E27.1: si la persistencia falla, el agente NO ejecuta consultas (sí atiende /ping, /info y /results)
+        self.storage_error: Optional[str] = None
+        self._req_index: dict[str, dict[str, Any]] = {}
         self._results: collections.deque[dict[str, Any]] = collections.deque(maxlen=MAX_RESULTS_MEMORY)
         self._state = threading.Lock()
         self._by_request: collections.OrderedDict[str, Optional[dict[str, Any]]] = collections.OrderedDict()
         self._seq = self._resume_seq()
         self._recent_jobs: collections.deque[float] = collections.deque()
         self._last_run: dict[str, float] = {}
-        self._cooldown: dict[str, float] = {}
+        self._cooldown: dict[str, float] = self._load_cooldowns()
         self._slots = threading.BoundedSemaphore(int(self.limits["max_concurrent"]))
         self._egress_cache: Optional[dict[str, Any]] = None
         # La detección de adaptadores (PowerShell en Windows) tarda segundos: la hace un hilo aparte y las peticiones
@@ -234,46 +241,105 @@ class NodeAgent:
             link["egress_checked_at"] = cached["checked_at"]
 
     # --- resultados -----------------------------------------------------
+    def _storage_failed(self, why: str) -> None:
+        if not self.storage_error:
+            self.storage_error = why
+            try:
+                self.audit.record("node.storage_failed", f"Persistencia del agente: {why}. No se ejecutan consultas "
+                                  "hasta reiniciarlo con el almacenamiento sano.", reason=why)
+            except Exception:   # noqa: BLE001 - la auditoría también puede estar sin disco
+                pass
+
+    def _read_jsonl(self, path: str) -> list[dict[str, Any]]:
+        """Líneas de un diario. Ilegible o dañado EN MEDIO -> fallo de persistencia (podría ocultar una consulta ya
+        hecha). Solo se tolera la última línea cortada (corte mientras se escribía)."""
+        try:
+            with open(path, encoding="utf-8") as fh:
+                lines = fh.read().split("\n")
+        except FileNotFoundError:
+            return []
+        except (OSError, UnicodeDecodeError) as e:
+            self._storage_failed(f"no se puede leer {os.path.basename(path)} ({type(e).__name__})")
+            return []
+        while lines and not lines[-1].strip():
+            lines.pop()
+        out = []
+        for i, line in enumerate(lines):
+            try:
+                r = json.loads(line)
+                if not isinstance(r, dict):
+                    raise ValueError
+            except ValueError:
+                if i == len(lines) - 1:
+                    continue
+                self._storage_failed(f"{os.path.basename(path)} dañado en la línea {i + 1}")
+                return out
+            out.append(r)
+        return out
+
+    @staticmethod
+    def _summary(r: dict[str, Any]) -> dict[str, Any]:
+        return {"request_id": r.get("request_id"), "target": r.get("target"), "seq": r.get("seq"), "ok": r.get("ok"),
+                "outcome": r.get("outcome"), "finished_at": r.get("finished_at")}
+
     def _resume_seq(self) -> int:
         seq = 0
-        if os.path.exists(self._results_path):
-            with open(self._results_path, encoding="utf-8") as fh:
-                for line in fh:
-                    try:
-                        r = json.loads(line)
-                    except ValueError:
-                        continue
-                    seq = max(seq, int(r.get("seq", 0)))
-                    self._results.append(r)
-                    # E27: tras un reinicio, el mismo request_id NO vuelve a ejecutarse: se devuelve el resultado guardado
-                    if r.get("request_id"):
-                        self._by_request[r["request_id"]] = r
-                        while len(self._by_request) > MAX_RESULTS_MEMORY:
-                            self._by_request.popitem(last=False)
+        for r in self._read_jsonl(self._index_path):           # identificadores de resultados ya rotados
+            if r.get("request_id"):
+                self._req_index[r["request_id"]] = r
+                seq = max(seq, int(r.get("seq") or 0))
+        for r in self._read_jsonl(self._results_path):
+            seq = max(seq, int(r.get("seq", 0)))
+            self._results.append(r)
+            # E27: tras un reinicio, el mismo request_id NO vuelve a ejecutarse: se devuelve el resultado guardado
+            if r.get("request_id"):
+                self._by_request[r["request_id"]] = r
+                self._req_index[r["request_id"]] = self._summary(r)
+                while len(self._by_request) > MAX_RESULTS_MEMORY:
+                    self._by_request.popitem(last=False)
         return seq
+
+    def _load_cooldowns(self) -> dict[str, float]:
+        """E27.1: la pausa que pidió un destino (403/429) sobrevive al reinicio del agente."""
+        try:
+            with open(self._cooldown_path, encoding="utf-8") as fh:
+                d = json.load(fh)
+            if not isinstance(d, dict):
+                raise ValueError
+            return {str(k): float(v) for k, v in d.items() if float(v) > time.time()}
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, TypeError) as e:
+            self._storage_failed(f"cooldowns.json ilegible o dañado ({type(e).__name__})")
+            return {}
+
+    def _save_cooldowns(self) -> None:
+        tmp = self._cooldown_path + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(self._cooldown, fh)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, self._cooldown_path)
+        except OSError as e:
+            self._storage_failed(f"no se pudo guardar cooldowns.json ({type(e).__name__})")
 
     def _recover_ops(self) -> None:
         """E27: una consulta que empezó y no terminó (corte de luz, cierre del proceso) queda como resultado INCIERTO.
         No se repite sola: quien la pidió decide. El diario ops.jsonl solo guarda «empezada» y se vacía al arrancar."""
         pend: dict[str, dict[str, Any]] = {}
-        try:
-            with open(self._ops_path, encoding="utf-8") as fh:
-                for line in fh:
-                    try:
-                        o = json.loads(line)
-                    except ValueError:
-                        continue
-                    rid = o.get("request_id")
-                    if not rid:
-                        continue
-                    if o.get("phase") == "started":
-                        pend[rid] = o
-                    else:
-                        pend.pop(rid, None)
-        except OSError:
-            return
+        for o in self._read_jsonl(self._ops_path):
+            rid = o.get("request_id")
+            if not rid:
+                continue
+            if o.get("phase") == "started":
+                pend[rid] = o
+            else:
+                pend.pop(rid, None)
+        if self.storage_error:
+            return                                         # no se vacía un diario que no se pudo leer entero
         for rid, o in pend.items():
-            if rid in self._by_request:
+            if rid in self._by_request or rid in self._req_index:
                 continue
             res = {"ok": False, "outcome": "uncertain", "uncertain": True,
                    "detail": "El agente se detuvo durante esta consulta: resultado DESCONOCIDO. No se repite sola.",
@@ -282,47 +348,82 @@ class NodeAgent:
                    "requested_link": o.get("link"), "started_at": o.get("ts"), "finished_at": round(time.time(), 3),
                    "requested_by": o.get("by"), "replayed": False}
             self._store(res)
+            if not res.get("persisted"):
+                return                                     # se conserva ops.jsonl: el siguiente arranque lo reintenta
             self._by_request[rid] = res
             self.audit.record("node.job_uncertain", f"{o.get('target')}: resultado incierto tras reinicio", request_id=rid)
         try:
             os.replace(self._ops_path, self._ops_path + ".prev")
-        except OSError:
+        except FileNotFoundError:
             pass
+        except OSError as e:
+            self._storage_failed(f"no se pudo cerrar ops.jsonl ({type(e).__name__})")
 
-    def _op_mark(self, rid: Optional[str], phase: str, **extra: Any) -> None:
+    def _op_mark(self, rid: Optional[str], phase: str, **extra: Any) -> bool:
+        """Anota en el diario y SINCRONIZA. Devuelve False (y bloquea el agente) si no se pudo escribir."""
         if not rid:
-            return
+            return True
         try:
             with open(self._ops_path, "a", encoding="utf-8") as fh:
                 fh.write(json.dumps({"request_id": rid, "phase": phase, "ts": round(time.time(), 3), **extra}) + "\n")
                 fh.flush()
                 os.fsync(fh.fileno())
-        except OSError:
-            pass
+            return True
+        except OSError as e:
+            self._storage_failed(f"no se pudo escribir ops.jsonl ({type(e).__name__})")
+            return False
 
     def _store(self, result: dict[str, Any]) -> dict[str, Any]:
+        """Guarda el resultado (results.jsonl) y su identificador (índice). Si falla, el resultado se devuelve con
+        persisted=False y el agente deja de aceptar consultas: sin constancia en disco no hay garantía contra duplicados."""
         with self._state:
             self._seq += 1
             result["seq"] = self._seq
             self._results.append(result)
+            if result.get("request_id"):
+                self._req_index[result["request_id"]] = self._summary(result)
             try:
                 with open(self._results_path, "a", encoding="utf-8") as fh:
                     fh.write(json.dumps(result, ensure_ascii=False) + "\n")
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                if result.get("request_id"):
+                    with open(self._index_path, "a", encoding="utf-8") as fh:
+                        fh.write(json.dumps(self._summary(result), ensure_ascii=False) + "\n")
+                        fh.flush()
+                        os.fsync(fh.fileno())
                 result["persisted"] = True
                 if os.path.getsize(self._results_path) > RESULTS_ROTATE_BYTES:
                     self._rotate_results()
-            except OSError:
+            except OSError as e:
                 result["persisted"] = False
+                self.storage_error = self.storage_error or f"no se pudo guardar un resultado ({type(e).__name__})"
+        if not result["persisted"]:
+            self._storage_failed(self.storage_error or "no se pudo guardar un resultado")
         return result
 
     def _rotate_results(self) -> None:
-        """E27: el archivo de resultados ya no crece sin límite (se conservan las últimas RESULTS_KEEP_LINES)."""
+        """E27: el archivo de resultados ya no crece sin límite (se conservan las últimas RESULTS_KEEP_LINES). E27.1: los
+        identificadores siguen en requests.idx.jsonl, así que un request_id antiguo NUNCA se vuelve a ejecutar."""
         with open(self._results_path, encoding="utf-8") as fh:
             lines = fh.readlines()[-RESULTS_KEEP_LINES:]
         tmp = self._results_path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             fh.writelines(lines)
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp, self._results_path)
+
+    def lookup(self, request_id: str) -> dict[str, Any]:
+        """E27.1: estado de un identificador SIN ejecutar nada (lo usa el coordinador cuando pierde una respuesta)."""
+        with self._state:
+            if request_id in self._by_request:
+                r = self._by_request[request_id]
+                return {"state": "in_progress", "result": None} if r is None else {"state": "found", "result": dict(r)}
+            s = self._req_index.get(request_id)
+        if s:
+            return {"state": "found", "result": dict(s, archived=True)}
+        return {"state": "unknown", "result": None}
 
     # --- conexiones (E27) ---------------------------------------------
     def _link_probe(self, target: str, source_ip: str) -> dict[str, Any]:
@@ -342,13 +443,13 @@ class NodeAgent:
         now = time.time()
         with self._state:
             if request_id:
-                if request_id in self._by_request:
-                    prev = self._by_request[request_id]
+                prev = self._by_request.get(request_id, self._req_index.get(request_id, False))
+                if prev is not False:
                     if prev is None:
                         raise NodeError(409, "request_in_progress", "Esa petición sigue en curso")
                     if prev["target"] != name:
                         raise NodeError(409, "request_id_reused", "request_id ya usado con otro destino")
-                    return dict(prev, replayed=True)
+                    return dict(prev, replayed=True, archived=request_id not in self._by_request)
             until = self._cooldown.get(name, 0)
             if until > now:
                 raise NodeError(409, "target_cooling_down",
@@ -408,10 +509,16 @@ class NodeAgent:
         if request_id:
             with self._state:
                 done = self._by_request.get(request_id)
+                archived = done is None and request_id not in self._by_request and request_id in self._req_index
+                if archived:
+                    done = self._req_index[request_id]
             if done is not None:            # ya ejecutada (o incierta): se devuelve lo guardado, sin elegir conexión
                 if done.get("target") != name:
                     raise NodeError(409, "request_id_reused", "request_id ya usado con otro destino")
-                return dict(done, replayed=True)
+                return dict(done, replayed=True, archived=archived)
+        if self.storage_error:
+            raise NodeError(503, "storage_unavailable", "El agente no puede guardar con garantías (" + self.storage_error
+                            + "): no ejecuta consultas hasta reiniciarlo con el almacenamiento sano.")
         sel: Optional[tuple[str, str]] = None
         if self.links is None:
             if link_req not in (None, "auto"):
@@ -426,8 +533,12 @@ class NodeAgent:
             return prev
         started = round(time.time(), 3)
         continuity: Optional[dict[str, Any]] = None
+        if not self._op_mark(request_id, "started", target=name, link=sel[0] if sel else None, by=principal.name):
+            self._slots.release()
+            with self._state:
+                self._by_request.pop(request_id, None)
+            raise NodeError(503, "storage_unavailable", "No se pudo anotar la consulta ANTES de ejecutarla: no se ejecuta.")
         try:
-            self._op_mark(request_id, "started", target=name, link=sel[0] if sel else None, by=principal.name)
             try:
                 r = self._exec(t, sel[1] if sel else None)
                 if sel and self.links is not None and link_req in (None, "auto") and \
@@ -465,9 +576,11 @@ class NodeAgent:
                     pause = max(pause, min(float(ra), 3600.0))
                 with self._state:
                     self._cooldown[name] = time.time() + pause
+                    self._save_cooldowns()
                 result["cooldown_s"] = pause
             self._store(result)
-            self._op_mark(request_id, "finished", seq=result["seq"])
+            if result.get("persisted"):           # sin resultado en disco, ops.jsonl lo deja incierto al reiniciar
+                self._op_mark(request_id, "finished", seq=result["seq"])
         except BaseException:
             if request_id:
                 with self._state:
@@ -508,6 +621,7 @@ class NodeAgent:
                            for i in ifaces],
             "interfaces_meta": meta,
             "credentials_locked": self.tokens.locked,
+            "storage_error": self.storage_error,            # E27.1: con valor, el agente no ejecuta consultas
             # E27 (campos añadidos; un coordinador anterior los ignora)
             "features": FEATURES,
             "location": self.location,
@@ -558,9 +672,14 @@ class NodeAgent:
             if url.path == NODE_PREFIX + "/info" and method == "GET":
                 return self._send(h, 200, self.info())
             if url.path == NODE_PREFIX + "/results" and method == "GET":
-                bad = sorted(set(q) - {"since", "limit"})
+                bad = sorted(set(q) - {"since", "limit", "request_id"})
                 if bad:
                     raise NodeError(400, "unsupported_parameter", f"Parámetro no admitido: {', '.join(bad)}")
+                if "request_id" in q:                 # E27.1: buscar un resultado sin ejecutar nada
+                    rid = q["request_id"][0]
+                    if not _REQ_ID_RE.match(rid):
+                        raise NodeError(400, "invalid_request", "request_id: 8-64 caracteres [A-Za-z0-9_-]")
+                    return self._send(h, 200, self.lookup(rid))
                 since = int(q.get("since", ["0"])[0] or 0)
                 limit = int(q.get("limit", ["100"])[0] or 100)
                 if since < 0 or limit < 1:
