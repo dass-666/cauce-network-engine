@@ -173,6 +173,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--host", default="127.0.0.1",
                    help="Dirección IP de escucha. Nunca pública; fuera de 127.0.0.1 exige --clave-archivo")
     p.add_argument("--clave-archivo", help="Archivo con la clave del servidor privado (se crea con una clave nueva si no existe)")
+    p.add_argument("--permitir", action="append", default=[], metavar="IP",
+                   help="IP de origen admitida (repetible). Cualquier otra recibe 404, como una clave errónea")
     p = sub.add_parser("token")
     tsub = p.add_subparsers(dest="tcmd", required=True)
     tp = tsub.add_parser("create")
@@ -294,8 +296,8 @@ def main(argv: list[str] | None = None) -> int:
             with open(a.clave_archivo, encoding="utf-8") as fh:
                 clave = fh.read().strip()
         try:
-            srv = LabServer(host=a.host, port=a.port, clave=clave).start()
-        except LabServerError as e:
+            srv = LabServer(host=a.host, port=a.port, clave=clave, permitidos=a.permitir).start()
+        except (LabServerError, ValueError) as e:
             print(f"No se arranca: {e}", file=sys.stderr)
             return 2
         donde = "<IP-de-este-equipo>" if a.host == "0.0.0.0" else a.host
