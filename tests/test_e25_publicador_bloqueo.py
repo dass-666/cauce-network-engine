@@ -66,5 +66,31 @@ class EscrituraConDestinoAbiertoTest(unittest.TestCase):
         self.assertEqual(rep.call_count, 1)
 
 
+class ArranqueDelAgenteTest(unittest.TestCase):
+    """E25 · Validación G: la hora de arranque del PROCESO agente (no la hora desde la que el nodo cuenta como disponible)."""
+
+    def test_arranque_del_agente_desde_su_tiempo_vivo(self):
+        from cauce import nodos_remotos as NR
+        pub, co, clk, d = _pub()
+        co.registry.add("nodo-a", "http://100.64.0.9:8790", TOKEN)
+        base = co.check
+        co.check = lambda nid: dict(base(nid), info={"uptime_s": 90.0})
+        pub.tick()
+        v = NR.status_view(d, clk())
+        self.assertEqual(v["nodes"][0]["agent_started_at"], round(clk() - 90.0, 1))
+        # el agente se reinicia: su tiempo vivo vuelve a empezar y la hora de arranque cambia
+        clk.t += NP.CHECK_S + 1
+        co.check = lambda nid: dict(base(nid), info={"uptime_s": 2.0})
+        pub.tick()
+        self.assertEqual(NR.status_view(d, clk())["nodes"][0]["agent_started_at"], round(clk() - 2.0, 1))
+
+    def test_agente_que_no_lo_informa_queda_sin_hora(self):
+        from cauce import nodos_remotos as NR
+        pub, co, clk, d = _pub()
+        co.registry.add("nodo-a", "http://100.64.0.9:8790", TOKEN)
+        pub.tick()
+        self.assertIsNone(NR.status_view(d, clk())["nodes"][0]["agent_started_at"])
+
+
 if __name__ == "__main__":
     unittest.main()

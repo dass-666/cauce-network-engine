@@ -425,6 +425,13 @@ class Publicador:
             self._event(nid, kind, text)
         old_node = self.nodes.get(nid) or {}
         old_raw = old_node.get("state") or prev_raw
+        # E25: hora (de ESTE equipo) a la que arrancó el proceso del agente = hora de la comprobación − tiempo que el
+        # agente dice llevar vivo (``uptime_s`` de su /info, relativo a su propio reloj: no se comparan horas de dos
+        # equipos). Solo con respuesta del agente; sin ella se conserva la última conocida.
+        up = ((chk.get("info") or {}).get("uptime_s") if isinstance(chk.get("info"), dict) else None) \
+            if new == "online" else None
+        arranque = (round(float(chk.get("ts") or now) - float(up), 1)
+                    if isinstance(up, (int, float)) and not isinstance(up, bool) and up >= 0 else old_node.get("agent_started_at"))
         node = {"state": new, "rtt_ms": chk.get("rtt_ms"), "detail": chk.get("detail") or "", "checked_at": chk.get("ts"),
                 "version": chk.get("version"), "hostname": chk.get("hostname"),
                 "targets": chk.get("targets") or [], "cooling_down": chk.get("cooling_down") or {},
@@ -432,7 +439,7 @@ class Publicador:
                 # medición de adaptadores del agente (None = agente anterior que no la informa, o nodo sin respuesta)
                 "interfaces_meta": chk.get("interfaces_meta"),
                 "egress_configured": chk.get("egress_check_configured"),
-                "availability": avail_publica(a),
+                "availability": avail_publica(a), "agent_started_at": arranque,
                 "since": (old_node.get("since") or cn.get("since")) if old_raw == new else now}
         cn["since"] = node["since"]
         self.nodes[nid] = node
@@ -525,6 +532,7 @@ class Publicador:
                 "id": nid, "name": c.get("name") or "", "hostname": d.get("hostname"), "address": n["url"].split("//", 1)[-1],
                 "state": d.get("state") or "desconocido", "rtt_ms": d.get("rtt_ms"), "version": d.get("version"),
                 "detail": d.get("detail") or "", "checked_at": d.get("checked_at"), "since": d.get("since"),
+                "agent_started_at": d.get("agent_started_at"),
                 "targets": d.get("targets") or [], "cooling_down": d.get("cooling_down") or {},
                 "interfaces": d.get("interfaces") or [], "interfaces_meta": d.get("interfaces_meta"),
                 "availability": d.get("availability") or avail_publica(c.get("availability") or _avail_inicial(c.get("last_state"))),

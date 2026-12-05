@@ -276,6 +276,7 @@ def view(data_dir: str, now: float) -> dict[str, Any]:
             "rtt_ms": n.get("rtt_ms") if isinstance(n.get("rtt_ms"), (int, float)) else None,
             "version": str(n.get("version") or "")[:20] or None, "detail": str(n.get("detail") or "")[:160],
             "checked_at": checked, "since": n.get("since") if isinstance(n.get("since"), (int, float)) else None,
+            "agent_started_at": _num(n.get("agent_started_at")),
             "targets": [str(t)[:40] for t in (n.get("targets") or [])][:20],
             "cooling_down": {str(k)[:40]: v for k, v in (n.get("cooling_down") or {}).items() if isinstance(v, (int, float))}
             if isinstance(n.get("cooling_down"), dict) else {},
@@ -327,6 +328,8 @@ def status_view(data_dir: str, now: float) -> dict[str, Any]:
                 "nodes": [], "history": [], "events": []}
     nodes = [{"id": n["id"], "name": n["name"], "state": n["state"], "last_state": n["last_state"], "info_antigua": n["info_antigua"],
               "rtt_ms": n["rtt_ms"], "since": n["since"], "targets": n["targets"],
+              # E25 (campo añadido, opcional): hora de este equipo a la que arrancó el proceso del agente; None = no informado
+              "agent_started_at": n["agent_started_at"], "checked_at": n["checked_at"],
               "cooling_down": sorted(n["cooling_down"]),
               "queries": {k: n["queries"][k] for k in ("active", "interval_s", "paused_reason", "paused_by_restriction", "last_run_at", "runs")},
               "egress_verified": n["egress_verified"],
