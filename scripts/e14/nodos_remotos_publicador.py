@@ -37,6 +37,8 @@ VERSION = "1"
 CHECK_S = 30.0
 RECHECK_S = 10.0             # tras un fallo (o durante una recuperación) se confirma antes
 TICK_S = 2.0
+REPLACE_INTENTOS = 10           # E25: reintentos de os.replace con el destino abierto por otro proceso (Windows)
+REPLACE_PAUSA_S = 0.1
 # Disponibilidad (ver ``clasificar``). Con RECHECK_S = 10 y el timeout de 10 s del coordinador, una desconexión real
 # se declara unos 50 s después del primer fallo; un corte de red de 2-6 s (los del 03-12) queda en «fallo puntual».
 OFFLINE_AFTER = 3            # fallos de conectividad SEGUIDOS para declarar «desconectado»
@@ -290,7 +292,17 @@ class Publicador:
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(doc, fh, ensure_ascii=False)
-        os.replace(tmp, path)
+        # E25: en Windows, os.replace falla con «Acceso denegado» (WinError 5) mientras otro proceso tiene abierto el
+        # destino (Network Engine o Monitor leyéndolo). Es momentáneo: se reintenta un poco antes de rendirse. El 04-12
+        # ese error sin reintento tumbó el publicador de E14 y los nodos quedaron «sin actualizar».
+        for intento in range(REPLACE_INTENTOS):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if intento == REPLACE_INTENTOS - 1:
+                    raise
+                time.sleep(REPLACE_PAUSA_S)
 
     def _node_cfg(self, nid: str) -> dict:
         return self.cfg.setdefault("nodes", {}).setdefault(nid, {"name": "", "queries": False, "interval_s": QUERY_DEFAULT_S})
@@ -544,7 +556,10 @@ class Publicador:
             self._save()
         except Exception as e:  # noqa: BLE001 - nunca se cae por un nodo
             self._error(e)
-        self.publish()
+        try:
+            self.publish()
+        except OSError as e:          # E25: un archivo bloqueado no para al publicador; se publica en la siguiente vuelta
+            self._error(e)
 
 
 def main(argv: Optional[list[str]] = None) -> int:
