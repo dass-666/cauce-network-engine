@@ -49,7 +49,8 @@ misma IP pública, C puede pasar igualmente y la independencia dirá «misma sal
 | Dominio | `https://cauce-salud.<subdominio>.workers.dev` (sin dominio propio) | — |
 | Coste | 0; no contratar nada. **No verificado hoy** si pide tarjeta: si la pide, para y decide | — |
 
-## Lo que requiere a Diego (acción humana, cuando él decida; no se ha hecho nada de esto)
+## Lo que requiere a Diego (acción humana). **No se despliega hasta que Diego autorice la cuenta de Cloudflare.**
+Solo consultas autorizadas al servicio propio (`GET /v1/salud`); la continuidad se comprueba por el enlace físico que usó el socket, sin exigir IP públicas distintas.
 1. Crear la cuenta gratuita de Cloudflare.
 2. En su equipo, en `scripts\e27\servicio_salud\`: copiar `wrangler.toml.ejemplo` a `wrangler.toml`; `npx wrangler login`.
 3. `python scripts\e27\guardar_secreto_salud.py --data-dir <datos de la copia de validación> --generar`

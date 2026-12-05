@@ -102,6 +102,21 @@ class InstaladorE10Test(unittest.TestCase):
         self.assertTrue(all(x.requires_human for x in r.all()))
         self.assertTrue(any(p["reason"] == "state_recovered_from_backup" for p in r.pending()))
 
+    def test_h4_el_portal_de_citas_de_e14_no_se_confunde_con_rc3_ni_rc2(self):
+        """E27.2 · H4 (hallado en la MSI): el portal de citas de E14 escucha en 8200 y bloqueaba una instalación paralela
+        porque 8200 es también el puerto de Monitor de RC3. Solo delata a RC2/RC3 si esa candidata está EN USO."""
+        os.environ.pop("CAUCE_E10_OMITIR_PUERTOS_RC", None)
+        with mock.patch.object(e10.C, "puerto_ocupado", side_effect=lambda p: p in (8200, 8100)):
+            self.assertEqual(e10.otras_paradas(), [])                        # solo el portal de citas: no hay RC en uso
+        with mock.patch.object(e10.C, "puerto_ocupado", side_effect=lambda p: p in (8200, 8980)):
+            err = e10.otras_paradas()                                        # 8980 (Network Engine de RC3) sí la delata
+            self.assertEqual(len(err), 1)
+            self.assertIn("RC3", err[0])
+        with mock.patch.object(e10.C, "puerto_ocupado", return_value=True), \
+                mock.patch.object(e10.C, "en_uso", side_effect=lambda lab: {"quien": "x", "pid": 1} if "rc3" in str(lab) else None):
+            err = e10.otras_paradas()                                        # RC3 en uso: 8200 también cuenta
+            self.assertTrue(any("RC3" in e and "8200" in e for e in err))
+
 
 if __name__ == "__main__":
     unittest.main()

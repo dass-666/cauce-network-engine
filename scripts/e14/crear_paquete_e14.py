@@ -91,6 +91,21 @@ def crear() -> int:
     return 0
 
 
+def _commit_por_git(repo: str, commit: str, td: Path) -> tuple[bool, str]:
+    d = td / ("fetch-" + repo.replace("/", "-"))
+    try:
+        subprocess.run(["git", "init", "-q", str(d)], capture_output=True, timeout=60, check=True)
+        r = subprocess.run(["git", "-C", str(d), "-c", "credential.interactive=never", "fetch", "-q", "--depth=1",
+                            f"https://github.com/{repo}.git", commit], capture_output=True, text=True, timeout=180,
+                           env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+        if r.returncode != 0:
+            return False, (r.stderr.strip().splitlines() or ["fallo"])[-1][:120]
+        h = subprocess.run(["git", "-C", str(d), "rev-parse", "FETCH_HEAD"], capture_output=True, text=True, timeout=30).stdout.strip()
+        return h == commit, "git fetch del commit exacto"
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, type(e).__name__
+
+
 def verificar(zpath: str) -> int:
     z = Path(zpath)
     malos = 0
@@ -100,7 +115,10 @@ def verificar(zpath: str) -> int:
         malos += 0 if ok else 1
         print(f"  [{'OK' if ok else 'FALLA'}] {nombre}" + (f" — {det}" if det else ""), flush=True)
     hp = z.with_suffix(".zip.sha256")
-    ver(hp.exists() and hp.read_text("utf-8").split()[0] == sha256(z), "huella del paquete (.sha256)")
+    # E27.2: el .sha256 es parte OBLIGATORIA de la entrega (junto al zip) y se comprueba también su formato y su nombre
+    txt = hp.read_text("utf-8").split() if hp.exists() else []
+    ver(bool(txt) and txt[0] == sha256(z) and (len(txt) < 2 or txt[1].lstrip("*") == z.name),
+        "huella del paquete (.sha256 junto al zip)", "" if txt else f"falta {hp.name}: copie el .sha256 con el zip")
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         with zipfile.ZipFile(z) as zf:
@@ -130,7 +148,10 @@ def verificar(zpath: str) -> int:
                 with urllib.request.urlopen(rq, timeout=30) as resp:
                     ver(resp.status == 200, f"{k}: el commit se puede descargar de GitHub", str(resp.status))
             except OSError as e:
-                ver(False, f"{k}: el commit se puede descargar de GitHub", type(e).__name__)
+                # E27.2: un repositorio privado no se descarga sin credenciales por codeload; se prueba con las credenciales
+                # de git de ESTE equipo (el mismo mecanismo que usa el instalador) pidiendo el commit exacto.
+                ok, via = _commit_por_git(man[k]["repo"], man[k]["commit"], td)
+                ver(ok, f"{k}: el commit se puede descargar de GitHub", via if ok else f"{type(e).__name__}; git: {via}")
         ver((clon / "scripts" / "e14" / "e14.py").exists() and (clon / "scripts" / "e14" / "compatibilidad_e14.py").exists(), "instalador y comprobación presentes")
         ps = (td / "candidata.ps1").read_text("utf-8-sig") if (td / "candidata.ps1").exists() else ""
         ver(all((td / f).exists() for f in ARCHIVOS_INSTALADOR), "instalador (nueva) y actualizador presentes")

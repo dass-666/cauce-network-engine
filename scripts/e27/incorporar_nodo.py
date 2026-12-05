@@ -14,7 +14,7 @@ Ejemplos:
   python scripts/e27/incorporar_nodo.py comprobar
   python scripts/e27/incorporar_nodo.py configurar --nodo casa-ronaldo-pc --domicilio casa-ronaldo \
       --nombre-domicilio "Casa de Ronaldo" --coordinador 100.64.0.10 --escuchar 100.64.0.20 \
-      --destino eco=https://cauce-eco.ejemplo.workers.dev/CLAVE/ip \
+      --destino salud=https://servicio-propio.ejemplo/v1/salud \
       --conexion cable:principal:ethernet:"ISP A" --conexion telefono:respaldo:tether:"ISP B" --continuidad
 """
 from __future__ import annotations
