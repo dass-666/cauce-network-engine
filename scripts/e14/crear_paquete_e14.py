@@ -77,7 +77,11 @@ def crear() -> int:
             z.write(b, BUNDLE)
             z.writestr("manifiesto.json", json.dumps(man, ensure_ascii=False, indent=2))
             for f in ARCHIVOS_INSTALADOR:
-                z.write(PAQUETE_DIR / f, f)
+                if f.endswith(".cmd"):           # E27.1 (MSI): cmd.exe con finales LF falla; se empaquetan en CRLF
+                    raw = (PAQUETE_DIR / f).read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+                    z.writestr(f, raw)
+                else:
+                    z.write(PAQUETE_DIR / f, f)
             for doc in ("CANDIDATA_E14.md", "ACTUALIZACION_E14.md", "ORDEN_FUSION_E14.md"):
                 if (RAIZ / "docs" / doc).exists():
                     z.write(RAIZ / "docs" / doc, doc)
@@ -130,6 +134,9 @@ def verificar(zpath: str) -> int:
         ver((clon / "scripts" / "e14" / "e14.py").exists() and (clon / "scripts" / "e14" / "compatibilidad_e14.py").exists(), "instalador y comprobación presentes")
         ps = (td / "candidata.ps1").read_text("utf-8-sig") if (td / "candidata.ps1").exists() else ""
         ver(all((td / f).exists() for f in ARCHIVOS_INSTALADOR), "instalador (nueva) y actualizador presentes")
+        cmds = [td / f for f in ARCHIVOS_INSTALADOR if f.endswith(".cmd") and (td / f).exists()]
+        ver(bool(cmds) and all(b"\n" not in (p.read_bytes().replace(b"\r\n", b"")) for p in cmds),
+            "los .cmd usan finales de línea de Windows (CRLF)")
         ver("cauce-lab-e14" in ps and "Mandatory" in ps and "ACTUALIZAR" in ps and "-Modo nueva" in (td / "INSTALAR_CANDIDATA.cmd").read_text("utf-8")
             and "-Modo actualizar" in (td / "ACTUALIZAR_CANDIDATA.cmd").read_text("utf-8"), "instalación nueva y actualización separadas; actualizar pide confirmación")
         ver("commit" in ps and "manifiesto.json" in ps, "el instalador toma el commit del manifiesto")

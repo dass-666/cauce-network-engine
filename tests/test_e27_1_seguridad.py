@@ -407,5 +407,39 @@ class OrdenesDeLaPantallaTest(unittest.TestCase):
         self.assertTrue(any(n.startswith("service_guard.json.danado-") for n in os.listdir(self.co.dir)))
 
 
+class HealthJsonlConcurrenteTest(unittest.TestCase):
+    """E27.1 · hallado en la MSI (Windows): comprobaciones en paralelo mezclaban líneas de health.jsonl (~1,5 %)."""
+
+    def test_hilos_y_procesos_escriben_lineas_completas(self):
+        d = tempfile.mkdtemp(prefix="e271-health-")
+        self.addCleanup(shutil.rmtree, d, True)
+        co = Coordinator(d)
+        relleno = "x" * 3000                                   # líneas largas: en Windows se partían
+        codigo = textwrap.dedent(f"""
+            import sys; sys.path.insert(0, {repr(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))})
+            from cauce.remote.coordinator import Coordinator
+            co = Coordinator(sys.argv[1])
+            for i in range(200):
+                co._append(co._health, {{"p": "hijo", "i": i, "r": "{relleno}"}})
+        """)
+        procs = [subprocess.Popen([sys.executable, "-c", codigo, d]) for _ in range(2)]
+
+        def escribir(n):
+            for i in range(200):
+                co._append(co._health, {"p": n, "i": i, "r": relleno})
+        hilos = [threading.Thread(target=escribir, args=(f"h{k}",)) for k in range(6)]
+        for h in hilos:
+            h.start()
+        for h in hilos:
+            h.join()
+        for p in procs:
+            self.assertEqual(p.wait(timeout=120), 0)
+        with open(co._health, encoding="utf-8") as fh:
+            lineas = fh.read().splitlines()
+        self.assertEqual(len(lineas), 8 * 200)
+        for ln in lineas:
+            self.assertEqual(json.loads(ln)["r"], relleno)
+
+
 if __name__ == "__main__":
     unittest.main()

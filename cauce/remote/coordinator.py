@@ -15,6 +15,7 @@ import os
 import re
 import secrets
 import socket
+import threading
 import time
 from typing import Any, Optional
 from urllib.parse import urlsplit
@@ -25,7 +26,7 @@ from ..audit import AuditLog
 from ..config import default_data_dir
 from ..secrets_store import read_secret, write_secret
 from . import NODE_PREFIX, SERVICE
-from .fleet import FleetError, LocationRegistry, OperationLedger, ServiceGuard, link_view
+from .fleet import FleetError, LocationRegistry, OperationLedger, ServiceGuard, _file_lock, link_view
 from .netcheck import is_allowed_peer_address
 
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,31}$")
@@ -233,17 +234,28 @@ class Coordinator:
         self.calls = 0                                      # peticiones HTTP a nodos (para medir la supervisión)
         self._last_state: dict[str, str] = {}
 
+    _append_lock = threading.Lock()
+
     def _append(self, path: str, rec: dict[str, Any]) -> None:
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        """E27.1 (hallado en la MSI): las comprobaciones en paralelo escribían health.jsonl a la vez y en Windows una
+        escritura en modo «a» NO es atómica: se mezclaban líneas (~1,5 %). Ahora: candado del proceso + candado de
+        archivo entre procesos, y una sola escritura de la línea completa."""
+        data = (json.dumps(rec, ensure_ascii=False) + "\n").encode("utf-8")
+        with self._append_lock, _file_lock(path + ".lock"):
+            fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
+            try:
+                os.write(fd, data)
+            finally:
+                os.close(fd)
 
     HEALTH_ROTATE_BYTES = 5_000_000     # E27: health.jsonl ya no crece sin límite: al pasar de 5 MB se archiva una vez
                                         # (health.jsonl.1) y se empieza de nuevo; como máximo ~10 MB en disco
 
     def _rotate(self, path: str) -> None:
         try:
-            if os.path.getsize(path) > self.HEALTH_ROTATE_BYTES:
-                os.replace(path, path + ".1")
+            with self._append_lock, _file_lock(path + ".lock"):
+                if os.path.getsize(path) > self.HEALTH_ROTATE_BYTES:
+                    os.replace(path, path + ".1")
         except OSError:
             pass
 
