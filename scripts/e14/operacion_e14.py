@@ -356,6 +356,41 @@ def _parsear_eventos(xml: str, desde: float, hasta: float) -> list[dict]:
     return sorted(out, key=lambda e: e["hora"])
 
 
+# ------------------------------------------------------------------ E30 · T7b · arranque al iniciar sesión (opcional)
+TAREA_INICIO = "Cauce E14 - iniciar al entrar"
+PERMISO_TAREA_REAL = "--crear-tarea-real"
+
+
+def orden_tarea_inicio(accion: str, python: str, e14: str, nombre: str = TAREA_INICIO) -> list[str]:
+    """Orden schtasks EXACTA (sin ejecutarla). Tarea de la cuenta actual, al iniciar SU sesión, sin privilegios
+    elevados y sin contraseña guardada: «e14.py iniciar --no-abrir». Apagada por defecto: nada la crea solo."""
+    if accion == "activar":
+        return ["schtasks", "/Create", "/TN", nombre, "/SC", "ONLOGON", "/RL", "LIMITED", "/IT", "/F",
+                "/TR", f'"{python}" "{e14}" iniciar --no-abrir']
+    if accion == "desactivar":
+        return ["schtasks", "/Delete", "/TN", nombre, "/F"]
+    if accion == "estado":
+        return ["schtasks", "/Query", "/TN", nombre, "/FO", "LIST"]
+    raise ValueError(accion)
+
+
+def arranque_al_iniciar_sesion(accion: str, python: str, e14: str, argv: list[str], ejecutar=None) -> dict:
+    """«estado» solo consulta. «activar»/«desactivar» SOLO ejecutan schtasks con --crear-tarea-real (autorización
+    expresa de Diego); sin esa marca devuelven la orden que se ejecutaría, sin tocar Windows."""
+    import subprocess
+    ejecutar = ejecutar or (lambda o: subprocess.run(o, capture_output=True, text=True, timeout=60))
+    orden = orden_tarea_inicio(accion, python, e14)
+    if sys.platform != "win32":
+        return {"accion": accion, "ejecutada": False, "orden": orden, "motivo": "solo Windows"}
+    if accion != "estado" and PERMISO_TAREA_REAL not in argv:
+        return {"accion": accion, "ejecutada": False, "orden": orden,
+                "motivo": f"simulación: sin {PERMISO_TAREA_REAL} no se crea ni se borra ninguna tarea programada"}
+    r = ejecutar(orden)
+    existe = r.returncode == 0 if accion == "estado" else None
+    return {"accion": accion, "ejecutada": True, "orden": orden, "codigo": r.returncode, "existe": existe,
+            "salida": (r.stdout or r.stderr or "")[-400:]}
+
+
 def main(argv: list[str]) -> int:
     if len(argv) >= 4 and argv[0] == "vigia":
         return vigia(Path(argv[1]), argv[2], json.loads(argv[3]))

@@ -320,5 +320,48 @@ class FuentesVerificadasTest(unittest.TestCase):
             self.assertIn("incompleto", str(cm.exception))
 
 
+
+class ArranqueAlIniciarSesionTest(unittest.TestCase):
+    """E30 · T7b: apagado por defecto; sin --crear-tarea-real no se toca el Programador de tareas."""
+
+    def test_orden_es_de_la_cuenta_actual_sin_privilegios_ni_contrasena(self):
+        o = OP.orden_tarea_inicio("activar", r"C:\Py\python.exe", r"C:\ne\scripts\e14\e14.py")
+        self.assertEqual(o[:2], ["schtasks", "/Create"])
+        self.assertIn("ONLOGON", o)
+        self.assertEqual(o[o.index("/RL") + 1], "LIMITED")
+        for prohibido in ("/RU", "/RP", "SYSTEM", "HIGHEST"):
+            self.assertNotIn(prohibido, o)
+        self.assertTrue(o[-1].endswith("iniciar --no-abrir"))
+
+    def test_sin_permiso_expreso_no_se_ejecuta_nada(self):
+        llamadas = []
+        with mock.patch.object(OP.sys, "platform", "win32"):
+            for acc in ("activar", "desactivar"):
+                r = OP.arranque_al_iniciar_sesion(acc, "py", "e14.py", ["arranque", acc], ejecutar=llamadas.append)
+                self.assertFalse(r["ejecutada"])
+                self.assertIn("simulación", r["motivo"])
+        self.assertEqual(llamadas, [])
+
+    def test_con_permiso_expreso_ejecuta_la_orden_exacta_y_estado_solo_consulta(self):
+        llamadas = []
+
+        def ejecutar(o):
+            llamadas.append(o)
+            return mock.Mock(returncode=0, stdout="ok", stderr="")
+        with mock.patch.object(OP.sys, "platform", "win32"):
+            r = OP.arranque_al_iniciar_sesion("activar", "py", "e14.py", ["arranque", "activar", OP.PERMISO_TAREA_REAL],
+                                              ejecutar=ejecutar)
+            e = OP.arranque_al_iniciar_sesion("estado", "py", "e14.py", ["arranque"], ejecutar=ejecutar)
+        self.assertTrue(r["ejecutada"] and r["codigo"] == 0)
+        self.assertEqual(llamadas[0], OP.orden_tarea_inicio("activar", "py", "e14.py"))
+        self.assertEqual(llamadas[1][:2], ["schtasks", "/Query"])
+        self.assertTrue(e["existe"])
+
+    def test_fuera_de_windows_no_hace_nada(self):
+        with mock.patch.object(OP.sys, "platform", "linux"):
+            r = OP.arranque_al_iniciar_sesion("activar", "py", "e14.py", [OP.PERMISO_TAREA_REAL],
+                                              ejecutar=lambda o: self.fail("no debe ejecutarse"))
+        self.assertFalse(r["ejecutada"])
+
 if __name__ == "__main__":
     unittest.main()

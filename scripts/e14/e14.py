@@ -884,6 +884,16 @@ def main(argv=None) -> int:
         return detener("--forzar" in argv)
     if cmd == "nodos":
         return nodos(argv[1:])
+    if cmd == "arranque":           # E30 · T7b: estado | activar | desactivar [--crear-tarea-real]
+        acc = argv[1] if len(argv) > 1 else "estado"
+        if acc not in ("estado", "activar", "desactivar"):
+            E.decir("uso: e14.py arranque estado | activar | desactivar [--crear-tarea-real]")
+            return 2
+        r = OP.arranque_al_iniciar_sesion(acc, sys.executable, str(Path(__file__).resolve()), argv)
+        if acc != "estado" and r.get("ejecutada") and r.get("codigo") == 0:
+            OP.anotar(_registros(), "arranque_al_iniciar_sesion", accion=acc)
+        print(json.dumps(r, ensure_ascii=False, indent=1))
+        return 0 if not r.get("ejecutada") or r.get("codigo") == 0 or acc == "estado" else 1
     if cmd == "paradas":
         reg = _registros()
         nueva = OP.revisar_parada_anterior(reg) if not e14_en_marcha() else None
