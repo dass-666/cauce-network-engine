@@ -14,7 +14,7 @@ activan nodos remotos, no se envía nada a portales externos y solo hay datos fi
 | **P1** Instalación paralela | La candidata se instala sola en `D:\Cauce\candidata-e31` con los commits del manifiesto | **autorización de Diego**; internet (GitHub, PyPI, npm, descarga de Chromium) | `estado.json`, salida del instalador, antes/después de E14 | commits = manifiesto; Chromium de Forms comprobado; E14 idéntica antes y después | PENDIENTE |
 | **P2** Jornadas ficticias | La combinación funciona de punta a punta | P1 aprobada | informe de `validar rapido` y de la jornada | 16 PASA, o 15 PASA con 06 PENDIENTE si no hay teléfono (06 es el único paso que puede quedar pendiente) | PENDIENTE |
 | **P3** Fallos y pérdida de red | Un corte deja la operación **incierta**, no la repite | P2; **OK de Diego a la sonda `github.com:443`** del modo real; acción física de Diego | `paradas`, estado de operaciones, captura de «Estado de Cauce» | operación incierta, 0 reenvíos, aviso visible, Windows decide el enlace | PENDIENTE |
-| **P4** Recuperación | Una incierta no se desbloquea sola; el aviso de antigüedad aparece | P3 (usa su incierta) | captura del aviso y de la revisión | aviso (24 h, o 1 h con la opción B); nada se cierra solo; solo se cierra tras revisar en Forms | PENDIENTE |
+| **P4** Recuperación | Una incierta no se desbloquea sola; el aviso de antigüedad aparece | P3 (usa su incierta) | captura del aviso y de la revisión | aviso a las 24 h reales; nada se cierra solo; solo se cierra tras revisar en Forms | PENDIENTE |
 | **P5** Reinicio de Windows | Parada inesperada registrada con su causa «no demostrada» | **autorización expresa y presencia de Diego** | `paradas` tras el reinicio | `parada_inesperada` con causa no demostrada; nada arranca solo si no se activó | **NO SE PREPARA PARA EJECUTAR** hasta que Diego lo pida |
 | **P6** Suspensión y estabilidad | Los motores sobreviven a suspender y a 8 h | P2 | RAM por hora, latidos, `paradas` | vuelven a responder; Monitor < 150 MB sin crecer | PENDIENTE |
 | **P7** Restaurar y desinstalar | Se vuelve atrás sin tocar E14 | P2 | respaldo, antes/después de E14 | datos vuelven; publicador apagado; E14 idéntica | PENDIENTE |
@@ -195,24 +195,18 @@ externos.
 
 ### P4 · Recuperación de operaciones inciertas
 
-Con la incierta de P3a. **Hallazgo:** `lab.py entorno_limpio` elimina todas las variables `MONITOREO_*`, `CAUCE_*` y
-`PLAYWRIGHT_*` antes de lanzar los motores, así que fijar `MONITOREO_INCIERTA_ANTIGUA_H` en la ventana **no llegaba a
-Monitor** (el umbral real era 24 h por defecto). Dos opciones:
+Con la incierta de P3a. **Decisión de Diego (06-12): opción A, esperar 24 h reales** sin tocar relojes ni fechas
+guardadas y sin regenerar el paquete para cambiar el umbral. **Hallazgo que lo justifica:** `lab.py entorno_limpio`
+elimina todas las variables `MONITOREO_*`, `CAUCE_*` y `PLAYWRIGHT_*` antes de lanzar los motores, así que fijar
+`MONITOREO_INCIERTA_ANTIGUA_H` en la ventana **nunca llegaba a Monitor** (el umbral real es 24 h por defecto). No
+vale la pena «reducirlo con `set`» ni con `$env:`: no tendría efecto.
 
-- **Opción A (sin cambiar código):** esperar 24 h con la incierta sin tocar y comprobar el aviso.
-- **Opción B (rama `claude/e31-docs-p3-p6`, **fuera del paquete ec8797a**; exige un paquete nuevo):** `entorno_limpio`
-  deja pasar solo `MONITOREO_INCIERTA_ANTIGUA_H`. Entonces, en PowerShell (no uses `set`, que es de `cmd`):
-
-```powershell
-ejecutar.cmd detener
-$env:MONITOREO_INCIERTA_ANTIGUA_H = "1"
-ejecutar.cmd iniciar
-# al terminar:
-Remove-Item Env:MONITOREO_INCIERTA_ANTIGUA_H
-```
-
-El aviso grave de antigüedad debe aparecer pasada 1 hora en «Estado de Cauce». Nada se desbloquea solo; solo se cierra
-revisando en Forms y después en Network Engine. Captura de pantalla de cada paso.
+Procedimiento: con la incierta de P3a presente y la candidata en marcha, no se toca. Pasadas 24 h reales, en «Estado de
+Cauce» debe aparecer el aviso grave de antigüedad. Nada se desbloquea solo; solo se cierra revisando en Forms y después en
+Network Engine. Captura de cada paso. **Coordinación con P6:** las 8 h de estabilidad (y la suspensión) se ejecutan
+**dentro** de esa ventana de 24 h, con la misma candidata en marcha y la incierta sin tocar; así se aprovecha el tiempo.
+Cada muestra de P6 anota también la hora local y si la incierta sigue ahí (`ejecutar.cmd situacion`), de modo que quede
+demostrado que el aviso aparece por el paso del tiempo real y no por cambios de reloj.
 
 ### P5 · Reinicio de Windows
 

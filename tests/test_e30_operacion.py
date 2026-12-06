@@ -430,16 +430,3 @@ class DesinstalarNoTocaLoDeE14Test(unittest.TestCase):
                 self.assertEqual(m.acceso_directo(), 0)
             run.assert_not_called()
         self.assertEqual((home / "Desktop" / "Cauce E14.lnk").read_text("utf-8"), "acceso de E14")
-
-
-class EntornoLimpioTest(unittest.TestCase):
-    def test_solo_el_umbral_de_antiguedad_se_hereda(self):
-        with mock.patch.dict(os.environ, {"MONITOREO_INCIERTA_ANTIGUA_H": "1", "MONITOREO_ADMIN_PASSWORD": "x",
-                                          "CAUCE_E14_LAB": "y", "PLAYWRIGHT_BROWSERS_PATH": "z", "OTRA": "ok"}):
-            env = lab.entorno_limpio({"MONITOREO_PUERTO": "8700"})
-        self.assertEqual(env.get("MONITOREO_INCIERTA_ANTIGUA_H"), "1")
-        self.assertEqual(env.get("MONITOREO_PUERTO"), "8700")
-        for k in ("MONITOREO_ADMIN_PASSWORD", "CAUCE_E14_LAB", "PLAYWRIGHT_BROWSERS_PATH"):
-            self.assertNotIn(k, env, k)
-        self.assertEqual(env.get("OTRA"), "ok")
-
