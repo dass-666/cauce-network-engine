@@ -395,12 +395,12 @@ def _download_zip(url: str, limite_s: float = 240.0, max_bytes: int = 60 * 1024 
 def instalar_coordinador_nodos() -> str:
     """Instala el coordinador de nodos remotos en el commit EXACTO de versiones_e14.json (carpeta nodos-coordinador) y migra
     el registro de nodos anterior si lo hay. Es un componente opcional: un fallo aquí solo se avisa."""
-    try:
-        v = json.loads((AQUI / "versiones_e14.json").read_text("utf-8")).get("coordinador_nodos")
+    try:   # E30 · T3: el MISMO archivo de versiones que el resto de la instalación (p. ej. el manifiesto de distribución)
+        v = json.loads(Path(E.VERSIONES).read_text("utf-8")).get("coordinador_nodos")
     except (OSError, ValueError):
         v = None
     if not v:
-        return "nodos remotos: coordinador no definido en versiones_e14.json (no se instala)"
+        return f"nodos remotos: coordinador no definido en {Path(E.VERSIONES).name} (no se instala)"
     destino, marca = _coordinador_nodos(), _coordinador_nodos() / ".commit"
     try:
         if marca.read_text("utf-8").strip() == v["commit"] and (destino / "cauce" / "remote" / "coordinator.py").exists():
@@ -512,7 +512,10 @@ def detener_publicador_nodos() -> str:
 
 # ------------------------------------------------------------------ E15 · portal propio de citas
 # E27.1 (MSI): con E14 (desplazamiento 500) sigue en 8200; una instalación NUEVA en paralelo (+400) usa 8100 y no choca
-PUERTO_CITAS = 8200 + (int(os.environ.get("CAUCE_E10_DESPLAZAMIENTO") or 500) - 500)
+# E30 · T9: la fórmula hace coincidir el portal de citas con el Monitor de la instalación con 400 menos (con +600, 8300 =
+# Monitor de E10). CAUCE_E14_PUERTO_CITAS lo fija aparte (la candidata E30 usa 9475); sin ella, igual que antes.
+PUERTO_CITAS = int(os.environ.get("CAUCE_E14_PUERTO_CITAS") or
+                   8200 + (int(os.environ.get("CAUCE_E10_DESPLAZAMIENTO") or 500) - 500))
 TOKEN_CONSULTA_LAB = "token-prueba-portal-local"     # el de monitoreo/captura/portal.py: solo 127.0.0.1, datos ficticios
 
 

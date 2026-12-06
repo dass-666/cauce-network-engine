@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import io
+import hashlib
 import json
 import os
 import secrets
@@ -473,11 +474,19 @@ class Lab:
         return v["commit"]
 
     def _venv(self, cual: str, requisitos: str) -> None:
+        """E30 · T5: si el componente trae ``requirements.lock`` (versiones exactas, las mismas que prueba su CI), se
+        instala ese; si no, ``requisitos``. Se anota cuál se usó y su huella, para saber qué versiones hay instaladas."""
         carpeta = self.d / cual
-        decir(f"  Entorno de Python para {cual} (puede tardar unos minutos) …")
+        archivo = carpeta / "requirements.lock"
+        if not archivo.exists():
+            archivo = carpeta / requisitos
+        decir(f"  Entorno de Python para {cual} con {archivo.name} (puede tardar unos minutos) …")
         subprocess.run([sys.executable, "-m", "venv", str(carpeta / ".venv")], check=True)
         subprocess.run([self.py(cual), "-m", "pip", "install", "-q", "--disable-pip-version-check", "-r",
-                        str(carpeta / requisitos)], check=True)
+                        str(archivo)], check=True)
+        self.estado.setdefault("requisitos", {})[cual] = {
+            "archivo": archivo.name, "sha256": hashlib.sha256(archivo.read_bytes()).hexdigest(),
+            "exactas": archivo.name == "requirements.lock"}
 
     def instalar(self, sin_venv: bool, sin_forms: bool, navegador_forms: bool, fuentes: dict[str, str]) -> dict:
         """E5: si ya había una instalación, se aparta en .anterior y se restaura si la nueva falla a medias."""
