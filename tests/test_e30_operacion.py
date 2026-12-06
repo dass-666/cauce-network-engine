@@ -105,6 +105,8 @@ class PublicadorAutorizacionTest(unittest.TestCase):
         popen.assert_called_once()
         self.assertIn("--exigir-autorizacion", popen.call_args.args[0])
         self.assertIn("iniciado", msg)
+        # este proceso no se queda con el registro abierto (en Windows impedía borrarlo)
+        self.assertTrue(popen.call_args.kwargs["stdout"].closed)
 
     def test_apagado_forzado_no_arranca_aunque_este_autorizado(self):
         m = _cargar_e14(str(self.d))

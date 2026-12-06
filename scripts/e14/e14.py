@@ -479,12 +479,14 @@ def iniciar_publicador_nodos() -> str:
             return "nodos remotos: el publicador ya estaba en marcha"
     except (OSError, ValueError):
         pass
-    log = open(E.e10_lab() / "informes" / "nodos_remotos_publicador.log", "ab")
-    p = subprocess.Popen([sys.executable, str(AQUI / "nodos_remotos_publicador.py"), "--coordinador", str(coord),
-                          "--datos", str(_datos_ne()), "--datos-coordinador", str(_datos_coordinador()),
-                          "--exigir-autorizacion"], cwd=str(RAIZ),
-                         stdout=log, stderr=log, creationflags=0x00000200 | 0x08000000 if E.WINDOWS else 0,
-                         start_new_session=not E.WINDOWS)
+    # El hijo hereda su propia copia del registro: este proceso cierra la suya (en Windows, un identificador abierto
+    # impide mover o borrar el registro mientras dure este proceso).
+    with open(E.e10_lab() / "informes" / "nodos_remotos_publicador.log", "ab") as log:
+        p = subprocess.Popen([sys.executable, str(AQUI / "nodos_remotos_publicador.py"), "--coordinador", str(coord),
+                              "--datos", str(_datos_ne()), "--datos-coordinador", str(_datos_coordinador()),
+                              "--exigir-autorizacion"], cwd=str(RAIZ),
+                             stdout=log, stderr=log, creationflags=0x00000200 | 0x08000000 if E.WINDOWS else 0,
+                             start_new_session=not E.WINDOWS)
     time.sleep(3.0)
     if p.poll() is not None:
         return (f"AVISO nodos remotos: el publicador terminó al arrancar (código {p.returncode}; ver informes/"
