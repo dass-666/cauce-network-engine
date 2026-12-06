@@ -200,6 +200,25 @@ def instalar(esperado: str | None, fuente_forms: str | None = None) -> int:
     return 0
 
 
+def _puertos_de_la_candidata() -> str | None:
+    """E31.1: una instalación PARALELA no arranca si sus puertos no se pueden abrir de verdad (rango reservado, rangos
+    excluidos de Windows, desplazamiento inválido). Solo abre y cierra sockets temporales; no consulta a E14."""
+    if os.environ.get("CAUCE_E14_SIN_AISLAR") != "1":
+        return None
+    sys.path.insert(0, str(RAIZ / "scripts" / "distribucion"))
+    try:
+        import comprobar_puertos as CP
+        desp = int(os.environ.get("CAUCE_E10_DESPLAZAMIENTO") or -1)
+        malos = [x for x in CP.comprobar(desp, PUERTO_CITAS, RAIZ, None, probar_sockets=True) if x["estado"] == "FALLA"]
+    except (ValueError, SystemExit) as e:
+        return f"configuración de puertos inválida: {e}"
+    finally:
+        sys.path.pop(0)
+    if malos:
+        return "los puertos de esta instalación no se pueden usar: " + "; ".join(f"{x['nombre']} ({x['detalle']})" for x in malos[:4])
+    return None
+
+
 def iniciar(abrir: bool = True, real: bool = False) -> int:
     err = E.comprobar() + otras_paradas()
     if err:
@@ -211,6 +230,10 @@ def iniciar(abrir: bool = True, real: bool = False) -> int:
         return 2
     if C.puerto_ocupado(T.PUERTO_PORTAL):
         E.decir(f"ERROR: el puerto {T.PUERTO_PORTAL} del portal propio está ocupado: detén E14 (o E13) antes")
+        return 2
+    r = _puertos_de_la_candidata()
+    if r:
+        E.decir("ERROR: " + r)
         return 2
     lab = E.e10_lab()
     E.decir(f"E14 · laboratorio: red {'REAL (mediciones de este equipo)' if real else 'SIMULADA'}, portal PROPIO en 127.0.0.1, expedientes FICTICIOS.")
@@ -515,7 +538,7 @@ def detener_publicador_nodos() -> str:
 # ------------------------------------------------------------------ E15 · portal propio de citas
 # E27.1 (MSI): con E14 (desplazamiento 500) sigue en 8200; una instalación NUEVA en paralelo (+400) usa 8100 y no choca
 # E30 · T9: la fórmula hace coincidir el portal de citas con el Monitor de la instalación con 400 menos (con +600, 8300 =
-# Monitor de E10). CAUCE_E14_PUERTO_CITAS lo fija aparte (la candidata E30 usa 9475); sin ella, igual que antes.
+# Monitor de E10; E31.1: 9400–9499 está reservado y la candidata usa +150). CAUCE_E14_PUERTO_CITAS lo fija aparte (la candidata E31.1 usa 9025); sin ella, igual que antes.
 PUERTO_CITAS = int(os.environ.get("CAUCE_E14_PUERTO_CITAS") or
                    8200 + (int(os.environ.get("CAUCE_E10_DESPLAZAMIENTO") or 500) - 500))
 TOKEN_CONSULTA_LAB = "token-prueba-portal-local"     # el de monitoreo/captura/portal.py: solo 127.0.0.1, datos ficticios

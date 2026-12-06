@@ -5,7 +5,7 @@ name: combinacion
 #      huellas); versiones; Playwright/Chromium igual en Forms y Monitor; tabla de puertos sin coincidencias ocultas.
 #   2. contratos: pruebas de contrato de Monitor (contra este NE) y de Forms (contra este NE y este Monitor). Una prueba
 #      omitida cuenta como FALLO.
-#   3. instalación: el instalador de E14 instala ESTA combinación en una carpeta temporal (+600, sin puesto aislado),
+#   3. instalación: el instalador de E14 instala ESTA combinación en una carpeta temporal (+150, sin puesto aislado),
 #      con Chromium de Forms comprobado (T2), y la validación integral «rapido».
 # Las pruebas anteriores (RC3, E10, E14) siguen en sus flujos, pero no cuentan como evidencia de esta combinación.
 on:
@@ -93,12 +93,12 @@ jobs:
         run: |
           python ne/scripts/distribucion/combinacion.py contratos --ne ne --monitor monitor --forms forms \
             --py-monitor "$PY_MONITOR" --py-forms "$PY_FORMS" --salida resultados --json resultados/contratos.json
-      - name: 3 · Instalar ESTA combinación con el instalador (+600, sin puesto aislado) y validación integral rápida
+      - name: 3 · Instalar ESTA combinación con el instalador (+150, sin puesto aislado) y validación integral rápida
         shell: bash
         env:
           CAUCE_E10_VERSIONES: ${{ github.workspace }}/ne/scripts/distribucion/manifiesto.json
-          CAUCE_E10_DESPLAZAMIENTO: "600"
-          CAUCE_E14_PUERTO_CITAS: "9475"
+          CAUCE_E10_DESPLAZAMIENTO: "150"
+          CAUCE_E14_PUERTO_CITAS: "9025"
           CAUCE_E14_SIN_AISLAR: "1"
           CAUCE_E14_SIN_NODOS: "1"
           CAUCE_E14_FUENTE_COORDINADOR: ${{ github.workspace }}/coordinador
@@ -128,7 +128,7 @@ jobs:
         shell: bash
         run: |
           export CAUCE_E14_LAB="$RUNNER_TEMP/cauce-e30/cauce-lab-e14" CAUCE_E10_LAB="$RUNNER_TEMP/cauce-e30/cauce-lab-e14"
-          CAUCE_E10_VERSIONES="$GITHUB_WORKSPACE/ne/scripts/distribucion/manifiesto.json" CAUCE_E10_DESPLAZAMIENTO=600 \
+          CAUCE_E10_VERSIONES="$GITHUB_WORKSPACE/ne/scripts/distribucion/manifiesto.json" CAUCE_E10_DESPLAZAMIENTO=150 \
             python ne/scripts/e14/e14.py detener --forzar || true
           mkdir -p resultados/instalacion
           cp -r "$RUNNER_TEMP/cauce-e30/cauce-lab-e14/informes" resultados/instalacion/ 2>/dev/null || true

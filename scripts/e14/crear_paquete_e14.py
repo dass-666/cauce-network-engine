@@ -32,7 +32,9 @@ PAQUETE_DIR = AQUI / "paquete"
 # E30: el archivo de versiones de la candidata (por defecto versiones_e14.json; la candidata E30 usa el manifiesto
 # único scripts/distribucion/manifiesto.json). Debe estar dentro del clon: se guarda su ruta relativa en el paquete.
 VERSIONES = Path(os.environ.get("CAUCE_E10_VERSIONES") or AQUI / "versiones_e14.json").resolve()
-ARCHIVOS_INSTALADOR = ("candidata.ps1", "INSTALAR_CANDIDATA.cmd", "ACTUALIZAR_CANDIDATA.cmd")
+ARCHIVOS_INSTALADOR = ("candidata.ps1", "INSTALAR_CANDIDATA.cmd", "ACTUALIZAR_CANDIDATA.cmd", "COMPROBAR_PUERTOS.cmd")
+# E31.1: comprobación de puertos autónoma (P0): viaja en el paquete, junto a la tabla de puertos que usa
+ARCHIVOS_PUERTOS = ("comprobar_puertos.py", "puertos.py")
 
 
 def sha256(p: Path) -> str:
@@ -98,6 +100,9 @@ def crear() -> int:
                     z.writestr(f, raw)
                 else:
                     z.write(PAQUETE_DIR / f, f)
+            if v.get("esquema") == "cauce.distribucion/1":
+                for f in ARCHIVOS_PUERTOS:
+                    z.write(RAIZ / "scripts" / "distribucion" / f, f)
             for doc in documentos(v.get("esquema")):
                 if (RAIZ / "docs" / doc).exists():
                     z.write(RAIZ / "docs" / doc, doc)
@@ -177,6 +182,14 @@ def verificar(zpath: str) -> int:
                     f"candidata +{man['instalacion']['desplazamiento']}, citas {man['instalacion'].get('puerto_citas')}")
             finally:
                 sys.path.pop(0)
+        if man.get("instalacion"):       # E31.1: la comprobación de puertos del paquete debe ser coherente con el clon
+            if all((td / f).exists() for f in ARCHIVOS_PUERTOS):
+                rp = subprocess.run([sys.executable, "-I", str(td / "comprobar_puertos.py"), "--manifiesto", str(td / "manifiesto.json"),
+                                     "--raiz", str(clon), "--sin-sockets"], capture_output=True, text=True, timeout=120)
+                ver(rp.returncode == 0, "comprobar_puertos: desplazamiento, rango reservado, coincidencias y motores coherentes",
+                    "" if rp.returncode == 0 else rp.stdout[-300:])
+            else:
+                ver(False, "el paquete lleva comprobar_puertos.py y puertos.py")
         for k in ("monitor", "forms", "coordinador_nodos"):
             url = f"https://codeload.github.com/{man[k]['repo']}/zip/{man[k]['commit']}"
             try:

@@ -11,7 +11,7 @@ activan nodos remotos, no se envía nada a portales externos y solo hay datos fi
 | Prueba | Qué demuestra | Requiere | Evidencia que se conserva | PASA si… | Estado |
 |---|---|---|---|---|---|
 | **P0** Previas (solo lectura) | Paquete íntegro, disco y puertos libres, E14 no se mueve | nada | salidas de §3 pegadas en `D:\Cauce\evidencias\e31\p0.txt` | SHA-256 igual; ≥ 3 GB libres en D:; los 5 puertos libres; la simulación no crea nada | PENDIENTE |
-| **P1** Instalación paralela | La candidata se instala sola en `D:\Cauce\candidata-e30` con los commits del manifiesto | **autorización de Diego**; internet (GitHub, PyPI, npm, descarga de Chromium) | `estado.json`, salida del instalador, antes/después de E14 | commits = manifiesto; Chromium de Forms comprobado; E14 idéntica antes y después | PENDIENTE |
+| **P1** Instalación paralela | La candidata se instala sola en `D:\Cauce\candidata-e31` con los commits del manifiesto | **autorización de Diego**; internet (GitHub, PyPI, npm, descarga de Chromium) | `estado.json`, salida del instalador, antes/después de E14 | commits = manifiesto; Chromium de Forms comprobado; E14 idéntica antes y después | PENDIENTE |
 | **P2** Jornadas ficticias | La combinación funciona de punta a punta | P1 aprobada | informe de `validar rapido` y de la jornada | 16 PASA, o 15 PASA con 06 PENDIENTE si no hay teléfono (06 es el único paso que puede quedar pendiente) | PENDIENTE |
 | **P3** Fallos y pérdida de red | Un corte deja la operación **incierta**, no la repite | P2; **OK de Diego a la sonda `github.com:443`** del modo real; acción física de Diego | `paradas`, estado de operaciones, captura de «Estado de Cauce» | operación incierta, 0 reenvíos, aviso visible, Windows decide el enlace | PENDIENTE |
 | **P4** Recuperación | Una incierta no se desbloquea sola; el aviso de antigüedad aparece | P3 (usa su incierta) | captura del aviso y de la revisión | aviso (24 h, o 1 h con la opción B); nada se cierra solo; solo se cierra tras revisar en Forms | PENDIENTE |
@@ -31,7 +31,7 @@ Orden: P0 → (parar y esperar autorización) → P1 → P2 → P3 → P4 → P6
 | H4 | Baja | Defensa en profundidad: la instalación paralela ahora fija `CAUCE_CONECTOR_RAIZ` en una carpeta que no existe (`sin-conector`), de modo que ninguna ruta de código puede alcanzar `C:\CauceConector`. | **Hecho** (en `candidata.ps1` y en `ejecutar.cmd`) |
 | H5 | Informativo | `iniciar --real` hace una sonda TCP a `github.com:443` (medir conectividad). No es un portal de trámites, pero es tráfico real. Sin `--real` todo es simulado. | P2 se hace **simulado**; `--real` solo en P3 y con OK de Diego |
 | H6 | Informativo | La simulación del instalador (`/SIMULAR`) no mira disco ni puertos. | Por eso P0 los comprueba antes (§3) |
-| H7 | **Límite de esta revisión** | `candidata.ps1` con +600 **no pudo ejecutarse ni analizarse sintácticamente** desde aquí: no hay PowerShell en el entorno y no se pudo obtener uno. Solo hubo lectura del código. | Riesgo residual R1: `/SIMULAR` es la primera prueba y no cambia nada |
+| H7 | **Límite de esta revisión** | `candidata.ps1` con +150 **no pudo ejecutarse ni analizarse sintácticamente** desde aquí: no hay PowerShell en el entorno y no se pudo obtener uno. Solo hubo lectura del código. | Riesgo residual R1: `/SIMULAR` es la primera prueba y no cambia nada |
 
 Cambios de H1–H4 en Network Engine, rama `claude/e30-bloqueos` (PR #30). **El paquete nuevo sustituye al de `c1a57a2`:
 no uses `c1a57a2`**, que contiene H1.
@@ -69,19 +69,30 @@ Las dos líneas deben ser idénticas. Si no, no sigas.
 
 ```
 [math]::Round((Get-PSDrive D).Free / 1GB, 1)
-Test-Path D:\Cauce\candidata-e30      # debe dar False (o existir y estar vacía)
+Test-Path D:\Cauce\candidata-e31      # debe dar False (o existir y estar vacía)
 ```
 
-**0.3 Puertos** (los cinco de la candidata deben salir «libre»):
+**0.3 Puertos (E31.1: que nadie escuche NO basta).** En P2 (06-12) la candidata anterior (+600) no pudo arrancar:
+Windows prohíbe a tu usuario abrir cualquier puerto de 9400–9499 (filtros de aislamiento de E13/E14) y el P0 antiguo solo
+miraba si alguien escuchaba. Ahora se comprueba la **capacidad real de escucha** abriendo y cerrando un socket temporal en
+cada puerto (127.0.0.1; no se envía nada a E14), el rango reservado, las coincidencias con otras instalaciones y que los
+puertos declarados sean los que usarán los motores. Primero se clona el código del paquete dentro de su carpeta de
+extracción (0.6) y luego:
 
 ```
-8700,9465,9480,9470,9475 | ForEach-Object {
+D:\Cauce\paquetes\e31-paquete\COMPROBAR_PUERTOS.cmd --raiz D:\Cauce\paquetes\e31-paquete\fuente
+```
+
+Debe terminar en «PUERTOS: TODO PASA» (código 0). Cualquier FALLA o PENDIENTE = no instales. Además, ocupación:
+
+```
+8250,9015,9030,9020,9025 | ForEach-Object {
   $c = Get-NetTCPConnection -State Listen -LocalPort $_ -ErrorAction SilentlyContinue
   "{0}: {1}" -f $_, $(if ($c) { "OCUPADO por PID " + (($c.OwningProcess | Select-Object -Unique) -join ',') } else { 'libre' })
 }
 ```
 
-Si hay uno ocupado, no instales: dime qué proceso es (`Get-Process -Id <PID>`).
+(Si `Get-NetTCPConnection` falla por otra causa distinta de «no hay objetos», anótalo: no es lo mismo que «libre».)
 
 **0.4 Python, git y Node** (solo versiones):
 
@@ -108,12 +119,14 @@ Anota si E14 está en marcha o detenida y **déjala como está**.
 
 ```
 Expand-Archive $z -DestinationPath D:\Cauce\paquetes\e31-paquete
-D:\Cauce\paquetes\e31-paquete\INSTALAR_CANDIDATA.cmd D:\Cauce\candidata-e30 /SIMULAR
-Test-Path D:\Cauce\candidata-e30      # debe seguir en False
+git clone D:\Cauce\paquetes\e31-paquete\cauce-network-engine.bundle D:\Cauce\paquetes\e31-paquete\fuente   # solo lectura del código
+D:\Cauce\paquetes\e31-paquete\COMPROBAR_PUERTOS.cmd --raiz D:\Cauce\paquetes\e31-paquete\fuente   # 0.3
+D:\Cauce\paquetes\e31-paquete\INSTALAR_CANDIDATA.cmd D:\Cauce\candidata-e31 /SIMULAR
+Test-Path D:\Cauce\candidata-e31      # debe seguir en False
 Stop-Transcript
 ```
 
-Debe imprimir «INSTALACIÓN NUEVA de la candidata …», las rutas dentro de `D:\Cauce\candidata-e30`, la lista de lo que se
+Debe imprimir «INSTALACIÓN NUEVA de la candidata …», las rutas dentro de `D:\Cauce\candidata-e31`, la lista de lo que se
 omite a propósito y «SIMULACIÓN: no se ha creado ni instalado nada». **Para aquí y manda `p0.txt` a Diego.** No
 continúes sin su autorización escrita.
 
@@ -121,14 +134,14 @@ continúes sin su autorización escrita.
 
 ```
 Start-Transcript D:\Cauce\evidencias\e31\p1.txt
-D:\Cauce\paquetes\e31-paquete\INSTALAR_CANDIDATA.cmd D:\Cauce\candidata-e30
+D:\Cauce\paquetes\e31-paquete\INSTALAR_CANDIDATA.cmd D:\Cauce\candidata-e31
 ```
 
 Descarga de internet (GitHub, PyPI, npm y la descarga de Chromium); tarda varios minutos. Después:
 
 ```
-Get-Content D:\Cauce\candidata-e30\cauce-lab-e14\estado.json | Select-String -Pattern 'commits|navegador_forms|requisitos'
-D:\Cauce\candidata-e30\ejecutar.cmd situacion
+Get-Content D:\Cauce\candidata-e31\cauce-lab-e14\estado.json | Select-String -Pattern 'commits|navegador_forms|requisitos'
+D:\Cauce\candidata-e31\ejecutar.cmd situacion
 ```
 
 Aprobado si los commits del `estado.json` coinciden con el manifiesto del paquete, `navegador_forms` dice comprobado con
@@ -143,12 +156,12 @@ hacerla, queda cubierta por la prueba automática T2.)
 ### P2 · Jornadas ficticias (simulado, sin `--real`)
 
 ```
-D:\Cauce\candidata-e30\ejecutar.cmd iniciar
-D:\Cauce\candidata-e30\ejecutar.cmd situacion
-D:\Cauce\candidata-e30\ejecutar.cmd validar rapido --no-interactivo
+D:\Cauce\candidata-e31\ejecutar.cmd iniciar
+D:\Cauce\candidata-e31\ejecutar.cmd situacion
+D:\Cauce\candidata-e31\ejecutar.cmd validar rapido --no-interactivo
 ```
 
-Esperado: Monitor en `http://127.0.0.1:8700`, portal propio en 9470; `publicador_nodos.efectivo = false`; la validación da
+Esperado: Monitor en `http://127.0.0.1:8250`, portal propio en 9020; `publicador_nodos.efectivo = false`; la validación da
 16 PASA o, sin teléfono, 15 PASA y 06 PENDIENTE. No hay conexión a ningún portal externo.
 
 ### P3 · Fallos y pérdida de red (con OK de Diego)
@@ -160,12 +173,12 @@ aplica a portales externos, y eso **no se puede comprobar físicamente** sin env
 P3 se divide en dos:
 
 **P3a · Incertidumbre por fallo del portal (inyector del laboratorio, sin tocar la red).** Con una operación de prueba
-en curso contra el portal propio (`http://127.0.0.1:9470`), en PowerShell:
+en curso contra el portal propio (`http://127.0.0.1:9020`), en PowerShell:
 
 ```powershell
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:9470/_lab/fallo -ContentType 'application/json' -Body '{"tipo":"cortar_despues"}'
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:9020/_lab/fallo -ContentType 'application/json' -Body '{"tipo":"cortar_despues"}'
 # ... lanzar la operación; debe quedar INCIERTA y no repetirse ...
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:9470/_lab/limpiar_fallos
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:9020/_lab/limpiar_fallos
 ```
 
 (Tipos disponibles: `cortar_despues`, `acuse_lento`, `lento`. El cuerpo exacto se confirma contra
@@ -212,44 +225,44 @@ Suspende el equipo 10 minutos con la candidata en marcha y reanuda: `situacion` 
 respondiendo y `paradas` el hueco anotado.
 
 Para las 8 h **no midas «python» en general** (hay procesos de otros proyectos). Identifica el PID exacto de Monitor
-por su puerto (8700 en la candidata) y comprueba que su línea de comandos pertenece a `candidata-e30`:
+por su puerto (8250 en la candidata) y comprueba que su línea de comandos pertenece a `candidata-e31`:
 
 ```powershell
-$pid8700 = (Get-NetTCPConnection -LocalPort 8700 -State Listen).OwningProcess
-(Get-CimInstance Win32_Process -Filter "ProcessId=$pid8700").CommandLine   # debe contener candidata-e30
+$pidMonitor = (Get-NetTCPConnection -LocalPort 8250 -State Listen).OwningProcess
+(Get-CimInstance Win32_Process -Filter "ProcessId=$pidMonitor").CommandLine   # debe contener candidata-e31
 # muestreo cada 10 min durante 8 h
 New-Item -ItemType Directory -Force D:\Cauce\evidencias\e31 | Out-Null
 1..48 | ForEach-Object {
-  $p = Get-Process -Id $pid8700 -ErrorAction SilentlyContinue
-  "{0},{1},{2}" -f (Get-Date -Format s), $pid8700, $(if($p){[int]($p.WS/1MB)}else{'MUERTO'}) |
+  $p = Get-Process -Id $pidMonitor -ErrorAction SilentlyContinue
+  "{0},{1},{2}" -f (Get-Date -Format s), $pidMonitor, $(if($p){[int]($p.WS/1MB)}else{'MUERTO'}) |
     Add-Content D:\Cauce\evidencias\e31\p6_ram.csv
   Start-Sleep 600
 }
 ```
 
-Si la línea de comandos **no** contiene `candidata-e30`, detente: es otro proceso. Estos comandos no se han probado en
+Si la línea de comandos **no** contiene `candidata-e31`, detente: es otro proceso. Estos comandos no se han probado en
 Windows. PASA si Monitor responde tras suspender y su RAM < 150 MB sin crecer de forma sostenida.
 
 ### P7 · Restaurar y desinstalar
 
 ```
-D:\Cauce\candidata-e30\ejecutar.cmd detener
-D:\Cauce\candidata-e30\ejecutar.cmd respaldar
-D:\Cauce\candidata-e30\ejecutar.cmd restaurar <el .zip del respaldo>
-D:\Cauce\candidata-e30\ejecutar.cmd situacion          # publicador_nodos.efectivo debe seguir en false
-D:\Cauce\candidata-e30\ejecutar.cmd detener
-D:\Cauce\candidata-e30\ejecutar.cmd desinstalar
+D:\Cauce\candidata-e31\ejecutar.cmd detener
+D:\Cauce\candidata-e31\ejecutar.cmd respaldar
+D:\Cauce\candidata-e31\ejecutar.cmd restaurar <el .zip del respaldo>
+D:\Cauce\candidata-e31\ejecutar.cmd situacion          # publicador_nodos.efectivo debe seguir en false
+D:\Cauce\candidata-e31\ejecutar.cmd detener
+D:\Cauce\candidata-e31\ejecutar.cmd desinstalar
 ```
 
 `desinstalar` quita los **programas** y conserva datos y respaldos. Para quitar la candidata entera se borra a mano
-**solo** `D:\Cauce\candidata-e30` (comprueba la ruta antes). Después repite la **foto de E14 (0.5)**: tiene que ser
+**solo** `D:\Cauce\candidata-e31` (comprueba la ruta antes). Después repite la **foto de E14 (0.5)**: tiene que ser
 idéntica. (Con el arreglo H1, `desinstalar` ya no toca `C:\CauceConector` ni el acceso de E14.)
 
 ## 4. Riesgos residuales
 
 | # | Riesgo | Mitigación |
 |---|---|---|
-| R1 | `candidata.ps1` con +600 nunca corrió en Windows; un error de sintaxis o de rutas es posible. | `/SIMULAR` primero; el instalador solo escribe dentro de la carpeta nueva y se niega si ya tiene algo |
+| R1 | `candidata.ps1` con +150 nunca corrió en Windows; un error de sintaxis o de rutas es posible. | `/SIMULAR` primero; el instalador solo escribe dentro de la carpeta nueva y se niega si ya tiene algo |
 | R2 | Sin puesto aislado de Forms: la candidata usa las reglas de cortafuegos de E14 (9370/9380/9399); no hay aislamiento propio. | Solo datos ficticios y portal propio; crear reglas exige administrador y autorización |
 | R3 | `huella.key` de Forms no está cifrada con DPAPI. | Solo datos ficticios; el perfil operativo comprueba su integridad |
 | R4 | Dos Chromium distintos (1243 y 1255) por incompatibilidad de Forms con 1.63.0. | Declarado en el manifiesto; unificar es un cambio aparte en Monitor |
@@ -307,3 +320,18 @@ Se puede pedir a Diego que autorice fusionar **cuando se cumpla todo esto** (y n
 
 **Esto no declara aptitud para producción.** Para producción faltan además la base legal de los datos reales, la
 autorización de los proveedores de cada portal, DPAPI verificado en Windows y la decisión D-5.
+
+## 8. E31.1 · Corrección de puertos (06-12, tras P1 PASA y P2 FALLA)
+
+| Defecto | Evidencia (MSI, P2) | Corrección | Cómo se comprueba |
+|---|---|---|---|
+| **D1** Cuatro puertos de +600 (9465, 9470, 9475, 9480) caían en 9400–9499, rango que los filtros de E13/E14 reservan a la cuenta aislada: WinError 10013 aunque nadie escuchara | `iniciar` falló: «el portal de citas no respondió en 9475»; un socket de prueba no pudo abrir ningún puerto de 9400 a 9499 | La candidata pasa a **+150**: Monitor 8250, Forms 9015, NE 9030, portal 9020, citas 9025 (manifiesto). Sin coincidencias con E14 ni otras instalaciones | `COMPROBAR_PUERTOS.cmd` (capacidad real de escucha, rango, coincidencias, motores) y `tests/test_e31_puertos.py` |
+| **D2** `lab.py` convertía en 0 un desplazamiento fuera de 0–500: los motores iban a los puertos base (8100/8865/8880) | La validación rápida de P2 corrió en los puertos base | `desplazamiento_puertos()` detiene el arranque con error si no es un entero de 0 a 500 | `tests/test_e31_puertos.py::D2DesplazamientoInvalidoTest` |
+
+Consecuencias que conviene saber: (1) la CI de «Combinación» validaba el +600 **sin saberlo en los puertos base**, porque
+D2 lo convertía en 0; ahora corre de verdad en +150. (2) Una única fuente de puertos: el manifiesto
+(`perfiles.candidata_paralela`) alimenta el instalador, `puertos.py`, `comprobar_puertos.py` y `e14.py`; `iniciar` de una
+instalación paralela se niega a arrancar si sus puertos no se pueden abrir. (3) La comprobación no envía ninguna solicitud
+a servicios de E14. (4) El paquete `ec8797a` queda **NO_USAR** para nuevas instalaciones. (5) El perfil operativo (+700)
+no se instaló y su tope de lab.py (500) no le aplica, pero su tabla de puertos sí pasa por la misma comprobación.
+Límite: «puede abrir un socket ahora» no garantiza que siga pudiendo; lo demuestra el arranque real en P2.

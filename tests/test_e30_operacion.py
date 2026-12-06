@@ -386,7 +386,7 @@ class DesinstalarNoTocaLoDeE14Test(unittest.TestCase):
         return d, lab_dir, raiz, home
 
     def _desinstalar(self, d, lab_dir, raiz, home, sin_aislar, borrar_datos=False):
-        env = {"CAUCE_E10_DESPLAZAMIENTO": "600", "CAUCE_E14_LAB": str(lab_dir), "CAUCE_E10_LAB": str(lab_dir),
+        env = {"CAUCE_E10_DESPLAZAMIENTO": "150", "CAUCE_E14_LAB": str(lab_dir), "CAUCE_E10_LAB": str(lab_dir),
                "CAUCE_E10_RESPALDOS": str(d / "resp"), "CAUCE_CONECTOR_RAIZ": str(raiz), "USERPROFILE": str(home),
                "HOME": str(home), "CAUCE_E14_SIN_AISLAR": "1" if sin_aislar else "0"}
         with mock.patch.dict(os.environ, env):
@@ -407,7 +407,7 @@ class DesinstalarNoTocaLoDeE14Test(unittest.TestCase):
 
     def test_la_instalacion_aislada_sigue_quitando_lo_suyo(self):
         d, lab_dir, raiz, home = self._escenario()
-        with mock.patch.dict(os.environ, {"CAUCE_E10_DESPLAZAMIENTO": "600", "CAUCE_E14_LAB": str(lab_dir),
+        with mock.patch.dict(os.environ, {"CAUCE_E10_DESPLAZAMIENTO": "150", "CAUCE_E14_LAB": str(lab_dir),
                                           "CAUCE_E10_LAB": str(lab_dir), "CAUCE_E10_RESPALDOS": str(d / "resp"),
                                           "CAUCE_CONECTOR_RAIZ": str(raiz), "USERPROFILE": str(home)}):
             m = _cargar_e14(str(lab_dir))
@@ -421,7 +421,7 @@ class DesinstalarNoTocaLoDeE14Test(unittest.TestCase):
 
     def test_una_instalacion_paralela_no_pisa_el_acceso_directo_de_e14(self):
         d, lab_dir, raiz, home = self._escenario()
-        with mock.patch.dict(os.environ, {"CAUCE_E10_DESPLAZAMIENTO": "600", "CAUCE_E14_LAB": str(lab_dir),
+        with mock.patch.dict(os.environ, {"CAUCE_E10_DESPLAZAMIENTO": "150", "CAUCE_E14_LAB": str(lab_dir),
                                           "CAUCE_E10_LAB": str(lab_dir), "CAUCE_E14_SIN_AISLAR": "1",
                                           "USERPROFILE": str(home)}):
             m = _cargar_e14(str(lab_dir))

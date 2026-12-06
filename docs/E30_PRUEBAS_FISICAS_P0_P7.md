@@ -7,17 +7,17 @@ Lo que necesita una autorización expresa de Diego está marcado con **[AUTORIZA
 
 ## Candidata paralela (Fase 6)
 
-- **Carpeta propuesta:** `D:\Cauce\candidata-e30`. Va en D: porque C: tenía unos 13 GB libres (05-12) y D:\Cauce es la
+- **Carpeta propuesta:** `D:\Cauce\candidata-e31`. Va en D: porque C: tenía unos 13 GB libres (05-12) y D:\Cauce es la
   ubicación preferente de paquetes y paralelas.
-- **Puertos (+600):**
+- **Puertos (+150):**
 
 | Componente | Puerto |
 |---|---|
-| Monitor | 8700 |
-| Forms | 9465 |
-| Network Engine | 9480 |
-| Portal propio | 9470 |
-| Portal de citas | 9475 |
+| Monitor | 8250 |
+| Forms | 9015 |
+| Network Engine | 9030 |
+| Portal propio | 9020 |
+| Portal de citas | 9025 |
 
 - **Choques:** ninguno con ninguna instalación conocida (`python scripts\distribucion\puertos.py`). E14 (8600/9365/9380/
   9370/8200/9399) puede seguir en marcha a la vez.
@@ -35,7 +35,7 @@ python scripts\e14\crear_paquete_e14.py --verificar <zip>
 
 El paquete lleva NE como `git bundle` (commit exacto) y un manifiesto con:
 - los commits de Monitor, Forms y el coordinador;
-- `instalacion` (+600, citas 9475, archivo de versiones).
+- `instalacion` (+150, citas 9025, archivo de versiones).
 
 ## P0 · Antes de instalar (solo lectura)
 
@@ -44,15 +44,15 @@ El paquete lleva NE como `git bundle` (commit exacto) y un manifiesto con:
 
 1. Desde el clon de la candidata (solo después de P1), `python scripts\distribucion\puertos.py --ocupacion`. Ningún puerto
    de la candidata debe estar ocupado; si hay alguno, la salida dice **qué proceso** lo ocupa.
-2. `D:\Cauce\candidata-e30` no existe o está vacía, y hay más de 3 GB libres en D:.
+2. `D:\Cauce\candidata-e31` no existe o está vacía, y hay más de 3 GB libres en D:.
 3. Ejecutar `python scripts\distribucion\combinacion.py verificar --monitor ... --forms ...` con los clones del
    paquete: 12/12 OK.
 4. `crear_paquete_e14.py --verificar <zip>` sin fallos. Desde la nube, Forms da 403 en codeload; en la MSI debe pasar.
 
 ## P1 · Instalación
 
-1. Ejecutar `INSTALAR_CANDIDATA.cmd D:\Cauce\candidata-e30` desde el paquete. Debe terminar en OK y crear
-   `ejecutar.cmd` con +600 y citas 9475.
+1. Ejecutar `INSTALAR_CANDIDATA.cmd D:\Cauce\candidata-e31` desde el paquete. Debe terminar en OK y crear
+   `ejecutar.cmd` con +150 y citas 9025.
 2. `estado.json`:
    - commits iguales al manifiesto;
    - `navegador_forms.ok = true` con su versión;
@@ -106,7 +106,7 @@ Dejar una incierta y comprobar estos tres puntos:
 1. `ejecutar.cmd respaldar` y después `ejecutar.cmd restaurar <respaldo>`. Los datos deben volver y el publicador debe
    quedar **apagado** tras restaurar (T1).
 2. Ejecutar `ejecutar.cmd desinstalar`. Quita solo los **programas** de la candidata y conserva datos y respaldos; la
-   carpeta `D:\Cauce\candidata-e30` se borra a mano. Comprobar E14 intacta con la foto de E31 (§3, 0.5) y con
+   carpeta `D:\Cauce\candidata-e31` se borra a mano. Comprobar E14 intacta con la foto de E31 (§3, 0.5) y con
    `compatibilidad_e14.py`. (Antes de E31, `desinstalar` también borraba lo compartido con E14: corregido.)
 
 ## Lo que no se prueba aquí

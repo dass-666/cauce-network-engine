@@ -242,14 +242,27 @@ def http(url: str, metodo: str = "GET", cuerpo=None, token: str | None = None, t
         return None, None
 
 
+DESPLAZAMIENTO_MAX = 500   # debe coincidir con scripts/distribucion/puertos.py (lo comprueba una prueba)
+
+
+class DesplazamientoInvalido(SystemExit):
+    """E31.1: un desplazamiento fuera de rango ya NO se convierte en 0 en silencio (con +600 los motores se habrían
+    ido a los puertos base sin avisar). Impide el arranque con un mensaje claro."""
+
+
 def desplazamiento_puertos() -> int:
     """CAUCE_LAB_DESPLAZAMIENTO_PUERTOS (0–500): segundo laboratorio en el mismo equipo, p. ej. una prueba larga mientras
-    se trabaja en otro. Por omisión 0 (puertos de versiones.json)."""
+    se trabaja en otro. Por omisión 0 (puertos de versiones.json). Un valor que no sea un entero de 0 a 500 detiene
+    el arranque."""
+    crudo = os.environ.get("CAUCE_LAB_DESPLAZAMIENTO_PUERTOS", "0") or "0"
     try:
-        v = int(os.environ.get("CAUCE_LAB_DESPLAZAMIENTO_PUERTOS", "0") or 0)
+        v = int(crudo)
     except ValueError:
-        return 0
-    return v if 0 <= v <= 500 else 0
+        raise DesplazamientoInvalido(f"ERROR: CAUCE_LAB_DESPLAZAMIENTO_PUERTOS={crudo!r} no es un entero. No se arranca.")
+    if not 0 <= v <= DESPLAZAMIENTO_MAX:
+        raise DesplazamientoInvalido(f"ERROR: CAUCE_LAB_DESPLAZAMIENTO_PUERTOS={v} fuera de 0–{DESPLAZAMIENTO_MAX}. "
+                                     "No se arranca (antes se usaba 0 en silencio).")
+    return v
 
 
 # Etiquetas y credenciales que crea el propio laboratorio (pasos 09b y 14). Nunca se toca nada que no empiece así.

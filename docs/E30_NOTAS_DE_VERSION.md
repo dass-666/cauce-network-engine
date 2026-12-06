@@ -51,13 +51,13 @@ python scripts/distribucion/puertos.py --ocupacion
 | T12 | Verificación de fuentes de instalación (commit exacto, árbol limpio) | NE |
 | T13 | En producción (o con `MONITOREO_RUTA_SISTEMA=1`) Monitor deja el tráfico en la ruta del sistema: NE observa e informa, no elige interfaz | Monitor PR #29 |
 
-## 3. Instalación de la candidata (paralela, +600)
+## 3. Instalación de la candidata (paralela, +150)
 
 1. Generar el paquete desde el manifiesto (equipo con acceso a los tres repositorios):
    `CAUCE_E10_VERSIONES=scripts/distribucion/manifiesto.json python scripts/e14/crear_paquete_e14.py`
 2. Verificar: `python scripts/e14/crear_paquete_e14.py --verificar <zip>` y comparar el SHA256 con el `.sha256`.
-3. Comprobar puertos libres: `python scripts/distribucion/puertos.py --ocupacion` (8700, 9465, 9480, 9470, 9475).
-4. Instalar en carpeta nueva y vacía (propuesta `D:\Cauce\candidata-e30`) con `INSTALAR_CANDIDATA.cmd`; primero con
+3. Comprobar puertos libres: `python scripts/distribucion/puertos.py --ocupacion` (8250, 9015, 9030, 9020, 9025).
+4. Instalar en carpeta nueva y vacía (propuesta `D:\Cauce\candidata-e31`) con `INSTALAR_CANDIDATA.cmd`; primero con
    `-Simular`. No toca E14, sus respaldos ni sus accesos.
 
 ## 4. Desinstalar / volver atrás
@@ -79,5 +79,5 @@ python scripts/distribucion/puertos.py --ocupacion
 - Monitor en producción no monta autorrelleno/Forms ni «Estado de Cauce» (decisión D-5 pendiente).
 - El aislamiento de Forms depende de reglas de cortafuegos de E14 (9370/9380/9399).
 - `huella.key` de Forms no está cifrada con DPAPI; el perfil comprueba su integridad contra `clave_id`.
-- `candidata.ps1` con +600 no se ha ejecutado en Windows (el contenedor no tiene PowerShell): es prueba física P1.
+- `candidata.ps1` con +150 no se ha ejecutado en Windows (el contenedor no tiene PowerShell): es prueba física P1.
 - Ninguna prueba física P0–P7 se ha hecho; ver `docs/E30_PRUEBAS_FISICAS_P0_P7.md`.

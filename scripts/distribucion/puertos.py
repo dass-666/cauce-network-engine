@@ -30,6 +30,8 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 
 # Base del laboratorio integrado (scripts/laboratorio_integrado/versiones.json; servidor_laboratorio = portal propio)
 BASE = {"monitor": 8100, "forms": 8865, "network_engine": 8880, "portal_propio": 8870}
+RESERVADO_WFP = (9400, 9499)  # E13 wfp_conector.RESERVADO: solo la cuenta aislada puede escuchar aquí; nadie más abre sockets
+DESPLAZAMIENTO_MAX = 500      # tope de laboratorio_integrado/lab.py (lo comprueba una prueba)
 PROXY_SALIDA = 9399          # Monitor (puesto_seguro.py, MONITOREO_PROXY_PUERTO) solo con el puesto Forms AISLADO
 
 
@@ -47,10 +49,25 @@ def lab(desplazamiento: int, con_citas: bool = False, proxy: bool = False, puert
     return d
 
 
+def perfil_candidata() -> dict:
+    """ÚNICA fuente del desplazamiento y del portal de citas de la candidata: el manifiesto. Sirve el del repositorio
+    (perfiles.candidata_paralela) y el del paquete (instalacion). Sin manifiesto o con datos que no sean enteros, falla."""
+    for ruta, clave in ((Path(__file__).resolve().with_name("manifiesto.json"), None),):
+        if not ruta.exists():
+            continue
+        m = json.loads(ruta.read_text("utf-8"))
+        par = m.get("instalacion") or (m.get("perfiles") or {}).get("candidata_paralela") or {}
+        if isinstance(par.get("desplazamiento"), int) and isinstance(par.get("puerto_citas"), int):
+            return {"desplazamiento": par["desplazamiento"], "puerto_citas": par["puerto_citas"]}
+    raise SystemExit("ERROR: el manifiesto no declara un desplazamiento y un portal de citas enteros para la candidata")
+
+
+_CAND = perfil_candidata()
+PUERTO_CITAS_E30 = _CAND["puerto_citas"]
+
 # Desplazamiento de cada instalación de laboratorio (debe coincidir con el código: lo comprueba la prueba)
 DESPLAZAMIENTOS = {"lab-integrado E3": 0, "RC3": 100, "E10": 200, "E11": 300, "E12": 400, "E13": 500, "E14": 500,
-                   "paralela E27": 400, "candidata E30": 600}
-PUERTO_CITAS_E30 = 9475
+                   "paralela E27": 400, "candidata E30": _CAND["desplazamiento"]}
 
 INSTALACIONES: dict[str, dict[str, int]] = {
     "instalación normal (C:\\cauce-msi)": {"monitor": 8000, "forms": 8765, "network_engine": 8780,
@@ -63,9 +80,9 @@ INSTALACIONES: dict[str, dict[str, int]] = {
     "E13": lab(500, proxy=True),
     "E14": lab(500, con_citas=True, proxy=True),
     "paralela E27": lab(400, con_citas=True),
-    # E30: candidata paralela con puertos que NO coinciden con ninguna otra instalación conocida
-    # (portal de citas fijado con CAUCE_E14_PUERTO_CITAS: la fórmula daría 8300 = Monitor de E10)
-    "candidata E30": lab(600, con_citas=True, puerto_citas=PUERTO_CITAS_E30),
+    # E30/E31.1: candidata paralela con puertos que NO coinciden con ninguna otra instalación conocida NI caen en el
+    # rango reservado 9400-9499 (portal de citas fijado con CAUCE_E14_PUERTO_CITAS)
+    "candidata E30": lab(_CAND["desplazamiento"], con_citas=True, puerto_citas=PUERTO_CITAS_E30),
     # E30 · T6: perfil operativo, sin portal propio ni de citas (no hay laboratorio) y sin proxy de laboratorio
     "perfil operativo E30": {"monitor": 8100 + 700, "forms": 8865 + 700, "network_engine": 8880 + 700},
 }
