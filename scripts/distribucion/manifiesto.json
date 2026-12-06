@@ -12,14 +12,14 @@
   },
   "monitor": {
     "repo": "dass-666/cauce-monitor-engine",
-    "commit": "e727884370ddcdbd1eb51fe6baca7c2036a4f457",
+    "commit": "5f27ee8febcbef3db84636db37c7db1d1ca8bafc",
     "rama": "claude/project-thread-we4qf7",
     "version": "2.2.2-dev",
     "_nota": "master 336bd5a (E27.1) + E30 T11 (token de laboratorio solo a loopback) + T8 (aviso de inciertas de más de 24 h)."
   },
   "forms": {
     "repo": "dass-666/CAUCE-UNIVERSAL-CONEXION",
-    "commit": "abf06eb539d9873f93025f08240b756c8020fbae",
+    "commit": "9eb3ee9cd7f58c570e39df740e5e05580a5e9afe",
     "rama": "claude/e30-contrato-vigente",
     "version": "0.2.0rc2",
     "_nota": "main 7a93cb7 (mismo código que 1306e2a de E14) + E30 T4 (contrato con NE vigente) + T5 (requirements.lock, playwright 1.63.0)."
