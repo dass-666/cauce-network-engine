@@ -609,6 +609,11 @@ class Lab:
                 motivos.append(f"{nombre} instalado {c[nombre][:7]} y el fijado es {fijado[:7]}")
         if not (self.ne / "cauce").exists():
             motivos.append("falta la copia de Network Engine")
+        # E30 · T2: Chromium de Forms se considera instalado solo si se COMPROBÓ que arranca (las instalaciones
+        # anteriores anotaban solo el código de la descarga)
+        nf = self.estado.get("navegador_forms")
+        if self.estado.get("forms", True) and nf is not None and not (isinstance(nf, dict) and nf.get("ok")):
+            motivos.append("Chromium de Forms sin comprobar o que no arranca")
         return motivos
 
     # -------------------------------------------------------------------- comprobaciones
