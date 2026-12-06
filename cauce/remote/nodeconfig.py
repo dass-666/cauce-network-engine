@@ -103,6 +103,22 @@ def _check_url(url: Any, where: str) -> str:
     return url
 
 
+def _check_firma(f: Any, where: str) -> dict[str, str]:
+    """E29: el destino pide firmar con una credencial INDIVIDUAL de salud instalada en este equipo (el secreto no va aquí)."""
+    from ..salud_auth import ID_RE
+    if not isinstance(f, dict) or set(f) - {"id"} or not ID_RE.match(str(f.get("id") or "")):
+        raise NodeConfigError(f"{where}.firma: {{\"id\": \"casa-x-g1\"}} (3-40: minúsculas, dígitos y '-'); el secreto se instala aparte")
+    return {"id": f["id"]}
+
+
+def _check_url_firmada(url: str, where: str) -> None:
+    """La firma solo se envía a un servicio de salud propio por HTTPS y a su ruta exacta, sin parámetros."""
+    from ..salud_auth import RUTA
+    u = urlsplit(url)
+    if u.scheme != "https" or u.path != RUTA or u.query or u.fragment:
+        raise NodeConfigError(f"{where}: un destino con 'firma' debe ser https://<servicio propio>{RUTA} sin parámetros")
+
+
 def _check_target(name: str, t: Any) -> dict[str, Any]:
     where = f"targets.{name}"
     if not _NAME_RE.match(name):
@@ -110,7 +126,7 @@ def _check_target(name: str, t: Any) -> dict[str, Any]:
     if not isinstance(t, dict) or t.get("kind") not in KINDS:
         raise NodeConfigError(f"{where}: 'kind' debe ser uno de {', '.join(KINDS)}")
     kind = t["kind"]
-    allowed = {"kind", "note", "links", "service"}
+    allowed = {"kind", "note", "links", "service", "firma"}
     out: dict[str, Any] = {"kind": kind, "note": str(t.get("note") or "")[:200]}
     if t.get("links") is not None:
         if not isinstance(t["links"], list) or any(not isinstance(x, str) or not _NAME_RE.match(x) for x in t["links"]):
@@ -120,9 +136,17 @@ def _check_target(name: str, t: Any) -> dict[str, Any]:
         if not isinstance(t["service"], str) or not _NAME_RE.match(t["service"]):
             raise NodeConfigError(f"{where}: 'service' inválido (2-32 caracteres: minúsculas, dígitos, '-' o '_')")
         out["service"] = t["service"]
+    if t.get("firma") is not None:
+        out["firma"] = _check_firma(t["firma"], where)
+        if kind not in ("http_get", "http_head"):
+            raise NodeConfigError(f"{where}: 'firma' solo se admite en http_get/http_head")
+        if not out.get("service"):
+            raise NodeConfigError(f"{where}: un destino con 'firma' debe declarar 'service' (para que se apliquen sus límites)")
     if kind in ("http_get", "http_head"):
         allowed |= {"url", "return_body_bytes"}
         out["url"] = _check_url(t.get("url"), where)
+        if out.get("firma"):
+            _check_url_firmada(out["url"], where)
         n = t.get("return_body_bytes", 0)
         if not isinstance(n, int) or isinstance(n, bool) or not (0 <= n <= MAX_RETURN_BODY):
             raise NodeConfigError(f"{where}: return_body_bytes entre 0 y {MAX_RETURN_BODY}")
@@ -175,9 +199,12 @@ def validate(cfg: dict) -> dict:
     cfg["targets"] = {name: _check_target(name, t) for name, t in targets.items()}
     eg = cfg.get("egress_check")
     if eg is not None:
-        if not isinstance(eg, dict) or set(eg) - {"url"}:
-            raise NodeConfigError("egress_check: solo admite 'url'")
+        if not isinstance(eg, dict) or set(eg) - {"url", "firma"}:
+            raise NodeConfigError("egress_check: solo admite 'url' y 'firma'")
         _check_url(eg.get("url"), "egress_check")
+        if eg.get("firma") is not None:
+            eg["firma"] = _check_firma(eg["firma"], "egress_check")
+            _check_url_firmada(eg["url"], "egress_check")
     lim = cfg["limits"]
     unknown = sorted(set(lim) - set(DEFAULTS["limits"]))
     if unknown:

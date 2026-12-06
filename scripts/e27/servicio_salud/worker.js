@@ -10,6 +10,11 @@
 //   con mensaje = "cauce.salud/1\n" + MÉTODO + "\n/v1/salud\n" + t. Una firma vale ±120 s. Aunque alguien leyera la
 //   cabecera (un registro, una captura), no obtiene el secreto y la firma caduca en dos minutos.
 // - Rotación: admite SALUD_SECRETO y, mientras se cambia, SALUD_SECRETO_ANTERIOR.
+// E29 · CREDENCIAL INDIVIDUAL por domicilio (cabecera v2): «Authorization: CauceSalud id=<id>,t=<unix>,f=<HMAC>».
+//   secreto_del_domicilio = HMAC-SHA256(SALUD_MAESTRO, "cauce.salud.cred/1\n" + id) en hexadecimal; el maestro nunca sale.
+//   mensaje v2 = "cauce.salud/2\n" + id + "\n" + MÉTODO + "\n/v1/salud\n" + t. Revocar un domicilio = añadir su id a
+//   SALUD_REVOCADOS (lista separada por comas, secreto de Cloudflare); los demás domicilios no cambian. Sin estado propio.
+//   La cabecera v1 (sin id, SALUD_SECRETO) sigue valiendo solo para la continuidad local de la MSI.
 // Nota: «Workers» aquí es el producto de Cloudflare; no tiene relación con el componente Workers de Diego.
 
 export const RUTA = "/v1/salud";
@@ -39,7 +44,28 @@ function igualConstante(a, b) {
   return d === 0;
 }
 
+export async function derivar(maestro, id) {
+  const k = await crypto.subtle.importKey("raw", enc.encode(maestro), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(await crypto.subtle.sign("HMAC", k, enc.encode(`cauce.salud.cred/1\n${id}`)));
+}
+
+export async function firmarV2(secreto, id, metodo, t) {
+  const k = await crypto.subtle.importKey("raw", enc.encode(secreto), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(await crypto.subtle.sign("HMAC", k, enc.encode(`cauce.salud/2\n${id}\n${metodo}\n${RUTA}\n${t}`)));
+}
+
+async function autorizadaV2(request, env, ahora) {
+  const m = /^CauceSalud id=([a-z0-9][a-z0-9-]{2,39}),t=(\d{9,11}),f=([0-9a-f]{64})$/.exec(request.headers.get("authorization") || "");
+  if (!m || typeof env.SALUD_MAESTRO !== "string" || env.SALUD_MAESTRO.length < 32) return false;
+  if (Math.abs(ahora - Number(m[2])) > VENTANA_S) return false;
+  const revocados = String(env.SALUD_REVOCADOS || "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (revocados.includes(m[1])) return false;
+  const secreto = await derivar(env.SALUD_MAESTRO, m[1]);
+  return igualConstante(await firmarV2(secreto, m[1], request.method, m[2]), m[3]);
+}
+
 async function autorizada(request, env, ahora) {
+  if (/^CauceSalud id=/.test(request.headers.get("authorization") || "")) return autorizadaV2(request, env, ahora);
   const m = /^CauceSalud t=(\d{9,11}),f=([0-9a-f]{64})$/.exec(request.headers.get("authorization") || "");
   if (!m) return false;
   const t = Number(m[1]);
@@ -51,7 +77,9 @@ async function autorizada(request, env, ahora) {
 }
 
 export async function atender(request, env, ahora = Math.floor(Date.now() / 1000)) {
-  if (!env || typeof env.SALUD_SECRETO !== "string" || env.SALUD_SECRETO.length < 32)
+  const v1 = env && typeof env.SALUD_SECRETO === "string" && env.SALUD_SECRETO.length >= 32;
+  const v2 = env && typeof env.SALUD_MAESTRO === "string" && env.SALUD_MAESTRO.length >= 32;
+  if (!v1 && !v2)
     return respuesta(503, { error: "servicio_sin_configurar" });
   const url = new URL(request.url);
   if (url.pathname !== RUTA || url.search !== "" || url.username || url.password) return respuesta(404, { error: "no_existe" });

@@ -1,0 +1,282 @@
+"""E29 · Actualización del agente remoto del 0.1.0 (commit real b929551, el de Ronaldo) al actual, con reversión.
+
+Se usa el código REAL anterior (git archive), no una simulación: se crea con él la credencial y la auditoría, se actualiza y se
+comprueba que el agente nuevo atiende con la MISMA credencial, identidad y auditoría. Se omite si el commit no está en el clon."""
+from __future__ import annotations
+
+import hashlib
+import http.server
+import io
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+import zipfile
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+VIEJO = "b929551"
+ACT = os.path.join(RAIZ, "scripts", "e29", "actualizar_agente.py")
+
+
+def _hay_commit() -> bool:
+    def hay():
+        return subprocess.run(["git", "cat-file", "-e", VIEJO + "^{commit}"], cwd=RAIZ, capture_output=True).returncode == 0
+    if hay():
+        return True
+    try:   # clon superficial (CI): se trae solo ese commit del repositorio de origen
+        subprocess.run(["git", "fetch", "-q", "--depth=1", "origin", VIEJO], cwd=RAIZ, capture_output=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return hay()
+
+
+def _libre() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class _Destino(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"ok")
+
+    def log_message(self, *a):
+        pass
+
+
+@unittest.skipUnless(_hay_commit(), f"el commit {VIEJO} no está en este clon")
+class ActualizacionDelAgente(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="e29a-")
+        self.codigo = os.path.join(self.tmp, "cauce-nodo-remoto")
+        os.makedirs(self.codigo)
+        tar = subprocess.run(["git", "archive", VIEJO, "cauce"], cwd=RAIZ, capture_output=True, check=True).stdout
+        tarfile.open(fileobj=io.BytesIO(tar)).extractall(self.codigo)
+        self.dest = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Destino)
+        threading.Thread(target=self.dest.serve_forever, daemon=True).start()
+        self.port = _libre()
+        self.datos = os.path.join(self.tmp, "datos")
+        self.cfg = os.path.join(self.codigo, "nodo.json")
+        json.dump({"node_id": "nodo-prueba", "listen": {"host": "127.0.0.1", "port": self.port}, "allowed_peers": ["127.0.0.1"],
+                   "data_dir": self.datos, "limits": {"min_interval_per_target_s": 0},
+                   "targets": {"salud": {"kind": "http_get", "url": f"http://127.0.0.1:{self.dest.server_port}/v1/x"}}},
+                  open(self.cfg, "w"))
+        self.procs: list[subprocess.Popen] = []
+        r = self._py(["-m", "cauce.remote", "token", "create", "--name", "msi", "--config", self.cfg])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.token = [x for x in r.stdout.split() if x.startswith("cr1.")][0]
+
+    def tearDown(self):
+        for p in self.procs:
+            p.terminate()
+            p.wait(5)
+        self.dest.shutdown(); self.dest.server_close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _py(self, args):
+        return subprocess.run([sys.executable, *args], cwd=self.codigo, capture_output=True, text=True, timeout=120)
+
+    def _arrancar(self):
+        p = subprocess.Popen([sys.executable, "-m", "cauce.remote", "agent", "--config", self.cfg], cwd=self.codigo,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.procs.append(p)
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", self.port), 0.2).close()
+                return p
+            except OSError:
+                time.sleep(0.1)
+        self.fail("el agente no arrancó")
+
+    def _parar(self, p):
+        p.terminate(); p.wait(5)
+        self.procs.remove(p)
+
+    def _http(self, metodo, ruta, cuerpo=None):
+        rq = urllib.request.Request(f"http://127.0.0.1:{self.port}{ruta}", method=metodo,
+                                    data=json.dumps(cuerpo).encode() if cuerpo is not None else None,
+                                    headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
+        with urllib.request.urlopen(rq, timeout=10) as r:
+            return json.loads(r.read())
+
+    def _paquete(self, roto=False):
+        sal = os.path.join(self.tmp, "paq")
+        subprocess.run([sys.executable, os.path.join(RAIZ, "scripts", "e29", "crear_paquete_agente.py"), "--salida", sal],
+                       check=True, capture_output=True)
+        z = os.path.join(sal, [n for n in os.listdir(sal) if n.endswith(".zip")][0])
+        if roto:   # paquete con manifiesto coherente pero código inservible
+            man, archivos = None, {}
+            with zipfile.ZipFile(z) as zf:
+                for n in zf.namelist():
+                    archivos[n] = zf.read(n)
+            archivos["cauce/__init__.py"] = b"def roto(:\n"
+            man = json.loads(archivos["MANIFEST.json"])
+            man["archivos"]["cauce/__init__.py"] = hashlib.sha256(archivos["cauce/__init__.py"]).hexdigest()
+            archivos["MANIFEST.json"] = json.dumps(man).encode()
+            z = os.path.join(sal, "roto.zip")
+            with zipfile.ZipFile(z, "w") as zf:
+                for n, b in archivos.items():
+                    zf.writestr(n, b)
+        return z
+
+    def _actualizar(self, paquete):
+        return subprocess.run([sys.executable, ACT, "actualizar", "--paquete", paquete, "--codigo", self.codigo, "--config", self.cfg],
+                              capture_output=True, text=True, timeout=300)
+
+    def test_el_agente_viejo_es_el_real_0_1_0(self):
+        self.assertIn('"0.1.0"', open(os.path.join(self.codigo, "cauce", "__init__.py")).read())
+
+    def test_actualiza_conservando_identidad_credencial_y_auditoria(self):
+        p = self._arrancar()
+        self.assertEqual(self._http("GET", "/node/v1/info")["node_id"], "nodo-prueba")
+        self.assertTrue(self._http("POST", "/node/v1/jobs", {"target": "salud", "request_id": "antes-0001"})["ok"])
+        self._parar(p)
+        antes = json.loads(subprocess.run([sys.executable, ACT, "inspeccionar", "--codigo", self.codigo, "--config", self.cfg],
+                                          capture_output=True, text=True).stdout)
+        self.assertEqual(antes["version"], "0.1.0")
+        self.assertFalse(antes["agente_en_marcha"])
+        self.assertTrue(antes["auditoria"]["cadena_ok"])
+
+        r = self._actualizar(self._paquete())
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        inf = json.loads(r.stdout)
+        self.assertEqual((inf["problemas"], inf["revertida"], inf["node_id"]), ([], False, "nodo-prueba"))
+        self.assertNotEqual(inf["version_despues"], "0.1.0")
+        self.assertIn("health_auth", inf["capacidades_despues"])
+        self.assertTrue(os.path.exists(os.path.join(inf["respaldo"], "codigo-cauce-anterior.zip")))
+        self.assertTrue(os.path.exists(os.path.join(inf["respaldo"], "datos-nodo.zip")))
+
+        p = self._arrancar()    # la misma orden de arranque de siempre, con el código nuevo y la MISMA credencial
+        info = self._http("GET", "/node/v1/info")
+        self.assertEqual(info["node_id"], "nodo-prueba")
+        self.assertIn("health_auth", info["features"])
+        self.assertTrue(self._http("POST", "/node/v1/jobs", {"target": "salud", "request_id": "despues-001"})["ok"])
+        self._parar(p)
+        despues = json.loads(subprocess.run([sys.executable, ACT, "inspeccionar", "--codigo", self.codigo, "--config", self.cfg],
+                                            capture_output=True, text=True).stdout)
+        self.assertTrue(despues["auditoria"]["cadena_ok"])     # la cadena anterior continúa sin romperse
+        self.assertEqual(despues["tokens"], antes["tokens"])
+
+    def test_no_actualiza_con_el_agente_en_marcha(self):
+        self._arrancar()
+        r = self._actualizar(self._paquete())
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("en marcha", r.stderr)
+        self.assertIn('"0.1.0"', open(os.path.join(self.codigo, "cauce", "__init__.py")).read())
+
+    def test_paquete_manipulado_se_rechaza_sin_tocar_nada(self):
+        z = self._paquete()
+        with zipfile.ZipFile(z) as zf:
+            archivos = {n: zf.read(n) for n in zf.namelist()}
+        archivos["cauce/remote/agent.py"] += b"\n# manipulado\n"
+        mal = os.path.join(self.tmp, "mal.zip")
+        with zipfile.ZipFile(mal, "w") as zf:
+            for n, b in archivos.items():
+                zf.writestr(n, b)
+        r = self._actualizar(mal)
+        self.assertEqual(r.returncode, 2)
+        self.assertFalse([d for d in os.listdir(self.tmp) if d.startswith("cauce-agente-respaldo")])
+        self.assertIn('"0.1.0"', open(os.path.join(self.codigo, "cauce", "__init__.py")).read())
+
+    def test_si_el_codigo_nuevo_falla_vuelve_al_anterior(self):
+        antes = _arbol(os.path.join(self.codigo, "cauce"))
+        r = self._actualizar(self._paquete(roto=True))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        inf = json.loads(r.stdout)
+        self.assertTrue(inf["revertida"])
+        self.assertEqual(inf["version_tras_revertir"], "0.1.0")
+        self.assertEqual(_arbol(os.path.join(self.codigo, "cauce")), antes)
+        p = self._arrancar()      # y el agente anterior sigue sirviendo con su credencial
+        self.assertEqual(self._http("GET", "/node/v1/info")["node_id"], "nodo-prueba")
+        self._parar(p)
+
+    def test_el_coordinador_actual_supervisa_al_agente_anterior(self):
+        """Compatibilidad de supervisión: el 0.1.0 real, sin actualizar, sigue siendo visible para el coordinador nuevo."""
+        p = self._arrancar()
+        tf = os.path.join(self.tmp, "tok.txt")
+        open(tf, "w").write(self.token)
+        coord = os.path.join(self.tmp, "coord")
+        env = {**os.environ, "PYTHONPATH": RAIZ}
+        r = subprocess.run([sys.executable, "-m", "cauce.remote", "--data-dir", coord, "node", "add", "--id", "nodo-prueba",
+                            "--url", f"http://127.0.0.1:{self.port}", "--token-file", tf], cwd=RAIZ, capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = subprocess.run([sys.executable, "-m", "cauce.remote", "--data-dir", coord, "check", "nodo-prueba"], cwd=RAIZ,
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("nodo-prueba", r.stdout)
+        self.assertRegex(r.stdout, r"nodo-prueba\s+(online|available|disponible|ok)")
+        self.assertIn("salud", r.stdout)       # ve sus destinos
+        self._parar(p)
+
+    def _cli_salud(self, *args):
+        return subprocess.run([sys.executable, "-m", "cauce.remote", "--data-dir", self.datos, "salud", *args], cwd=self.codigo,
+                              capture_output=True, text=True, env={**os.environ, "PYTHONPATH": self.codigo})
+
+    def test_configurar_salud_tras_actualizar_y_no_antes(self):
+        ent = os.path.join(self.tmp, "ent.json")
+        url = "https://salud.ejemplo.invalid/v1/salud"
+        msi = os.path.join(self.tmp, "msi")
+        r = subprocess.run([sys.executable, os.path.join(RAIZ, "scripts", "e29", "credenciales_salud.py"), "--data-dir", msi, "emitir",
+                            "--id", "casa-ronaldo-g1", "--domicilio", "Casa de Ronaldo", "--autorizacion", "ref-prueba",
+                            "--url-servicio", url, "--salida", ent], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        secreto = json.load(open(ent))["secreto"]
+        # con el código 0.1.0 NO se puede configurar (no entiende «firma»)
+        antes = subprocess.run([sys.executable, ACT, "configurar-salud", "--codigo", self.codigo, "--config", self.cfg, "--id", "casa-ronaldo-g1"],
+                               capture_output=True, text=True)
+        self.assertEqual(antes.returncode, 2)
+        self.assertEqual(self._actualizar(self._paquete()).returncode, 0)
+        sin_import = subprocess.run([sys.executable, ACT, "configurar-salud", "--codigo", self.codigo, "--config", self.cfg, "--id", "casa-ronaldo-g1"],
+                                    capture_output=True, text=True)
+        self.assertEqual(sin_import.returncode, 2)       # sin credencial importada no se configura nada
+        self.assertEqual(self._cli_salud("importar", ent).returncode, 0)
+        cfg_antes = open(self.cfg, encoding="utf-8").read()
+        r = subprocess.run([sys.executable, ACT, "configurar-salud", "--codigo", self.codigo, "--config", self.cfg, "--id", "casa-ronaldo-g1"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn(secreto, r.stdout + r.stderr + open(self.cfg, encoding="utf-8").read())
+        cfg = json.load(open(self.cfg, encoding="utf-8"))
+        self.assertEqual(cfg["targets"]["salud-propia"]["firma"], {"id": "casa-ronaldo-g1"})
+        self.assertEqual(cfg["targets"]["salud"], json.loads(cfg_antes)["targets"]["salud"])     # lo existente no cambia
+        self.assertEqual(cfg["node_id"], "nodo-prueba")
+        repetido = subprocess.run([sys.executable, ACT, "configurar-salud", "--codigo", self.codigo, "--config", self.cfg, "--id", "casa-ronaldo-g1"],
+                                  capture_output=True, text=True)
+        self.assertEqual(repetido.returncode, 2)         # no sobrescribe
+        p = self._arrancar()
+        info = self._http("GET", "/node/v1/info")
+        self.assertEqual(info["targets"]["salud-propia"]["auth"], {"scheme": "cauce.salud/2", "id": "casa-ronaldo-g1", "installed": True})
+        self.assertNotIn(secreto, json.dumps(info))
+        self._parar(p)
+
+    def test_restaurar_desde_el_respaldo(self):
+        inf = json.loads(self._actualizar(self._paquete()).stdout)
+        r = subprocess.run([sys.executable, ACT, "restaurar", "--respaldo", inf["respaldo"], "--codigo", self.codigo],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["version"], "0.1.0")
+        p = self._arrancar()
+        self.assertEqual(self._http("GET", "/node/v1/info")["node_id"], "nodo-prueba")
+        self._parar(p)
+
+
+def _arbol(d):
+    out = {}
+    for raiz, dirs, fs in os.walk(d):
+        dirs[:] = [x for x in dirs if x != "__pycache__"]
+        for f in fs:
+            p = os.path.join(raiz, f)
+            out[os.path.relpath(p, d)] = hashlib.sha256(open(p, "rb").read()).hexdigest()
+    return out
+
+
+if __name__ == "__main__":
+    unittest.main()

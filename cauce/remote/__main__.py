@@ -27,6 +27,7 @@ import sys
 import threading
 import time
 
+from ..salud_auth import SaludAuthError as _SaludError
 from ..tokens import TokenError, TokenStore
 from . import DEFAULT_NODE_PORT
 from .coordinator import Coordinator, CoordinatorError, render_report
@@ -90,6 +91,40 @@ def _cmd_token(a) -> int:
     else:
         rec = store.revoke(a.token_id)
         print(f"Credencial {rec['id']} ({rec['name']}) revocada y verificada en disco. El agente la rechaza desde la próxima petición.")
+    return 0
+
+
+def _cmd_salud(a) -> int:
+    """E29 · Credenciales INDIVIDUALES de salud en ESTE equipo (cifradas; el secreto nunca se muestra)."""
+    from .. import salud_auth
+    d = _node_dir(a)
+    if a.scmd == "importar":
+        with open(a.archivo, encoding="utf-8") as fh:
+            ent = json.load(fh)
+        if ent.get("schema") != "cauce.salud.entrega/1" or set(ent) - {"schema", "id", "secreto", "domicilio", "url_servicio"}:
+            raise salud_auth.SaludAuthError("entrega_invalida", "El archivo no es una entrega de credencial de salud")
+        if ent.get("url_servicio"):
+            salud_auth.comprobar_url_servicio(ent["url_servicio"])
+        p = salud_auth.guardar_credencial(d, ent["id"], ent["secreto"])
+        if ent.get("url_servicio"):
+            salud_auth.guardar_servicio(d, ent["id"], ent["url_servicio"])
+        print(f"Credencial {ent['id']} instalada cifrada en {p} (no se muestra).")
+        if not a.conservar:
+            try:
+                n = os.path.getsize(a.archivo)
+                with open(a.archivo, "r+b") as fh:       # sobrescribe antes de borrar (mejor esfuerzo; ver el procedimiento)
+                    fh.write(b"\0" * n)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.remove(a.archivo)
+                print("Archivo de entrega sobrescrito y borrado.")
+            except OSError as e:
+                print(f"AVISO: no se pudo borrar el archivo de entrega ({e.__class__.__name__}); bórrelo a mano.", file=sys.stderr)
+    elif a.scmd == "estado":
+        ids = salud_auth.credenciales_instaladas(d)
+        print("Credenciales de salud instaladas: " + (", ".join(ids) if ids else "ninguna"))
+    else:
+        print("Credencial borrada de este equipo." if salud_auth.borrar_credencial(d, a.id) else "Esa credencial no estaba instalada.")
     return 0
 
 
@@ -190,6 +225,16 @@ def main(argv=None) -> int:
     ts.add_parser("list", parents=[common])
     tp = ts.add_parser("revoke", parents=[common])
     tp.add_argument("token_id")
+    p = sub.add_parser("salud")
+    ss = p.add_subparsers(dest="scmd", required=True)
+    sc = argparse.ArgumentParser(add_help=False)
+    sc.add_argument("--config", help="Configuración del nodo (para localizar su carpeta de datos)")
+    sp = ss.add_parser("importar", parents=[sc])
+    sp.add_argument("archivo", help="Entrega generada en la MSI (cauce.salud.entrega/1)")
+    sp.add_argument("--conservar", action="store_true", help="No borrar el archivo de entrega")
+    ss.add_parser("estado", parents=[sc])
+    sp = ss.add_parser("borrar", parents=[sc])
+    sp.add_argument("id")
     p = sub.add_parser("node")
     ns = p.add_subparsers(dest="ncmd", required=True)
     np_ = ns.add_parser("add")
@@ -220,6 +265,8 @@ def main(argv=None) -> int:
             return _cmd_agent(a)
         if a.cmd == "token":
             return _cmd_token(a)
+        if a.cmd == "salud":
+            return _cmd_salud(a)
         if a.cmd == "simulate":
             from .simulate import run
             return run(a.out)
@@ -227,6 +274,9 @@ def main(argv=None) -> int:
     except (NodeConfigError, AddressError) as e:
         print(f"Configuración del nodo no válida: {e}", file=sys.stderr)
         return 2
+    except _SaludError as e:
+        print(f"Credencial de salud: {e.code}: {e.message}", file=sys.stderr)
+        return 4
     except TokenError as e:
         print(f"Credenciales: {e.code}: {e.message}", file=sys.stderr)
         return 4
