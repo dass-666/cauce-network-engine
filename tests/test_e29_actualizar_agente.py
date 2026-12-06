@@ -166,6 +166,27 @@ class ActualizacionDelAgente(unittest.TestCase):
         self.assertTrue(despues["auditoria"]["cadena_ok"])     # la cadena anterior continúa sin romperse
         self.assertEqual(despues["tokens"], antes["tokens"])
 
+    def test_conserva_el_mecanismo_de_arranque(self):
+        """Un script de arranque junto al código y un acceso en la carpeta Inicio quedan idénticos y se registran antes/después."""
+        inicio = os.path.join(self.tmp, "Inicio")
+        os.makedirs(inicio)
+        bat = os.path.join(self.codigo, "iniciar_agente.cmd")
+        acc = os.path.join(inicio, "cauce-agente.cmd")
+        open(bat, "w").write("python -m cauce.remote agent --config nodo.json\n")
+        open(acc, "w").write("@echo off\ncd /d C:\\cauce-nodo-remoto\n")
+        h = (hashlib.sha256(open(bat, "rb").read()).hexdigest(), hashlib.sha256(open(acc, "rb").read()).hexdigest())
+        env = {**os.environ, "CAUCE_ARRANQUE_DIR": inicio}
+        ins = json.loads(subprocess.run([sys.executable, ACT, "inspeccionar", "--codigo", self.codigo, "--config", self.cfg],
+                                        capture_output=True, text=True, env=env).stdout)
+        self.assertEqual(ins["arranque"]["scripts_en_carpeta"]["iniciar_agente.cmd"], h[0])
+        self.assertEqual(ins["arranque"]["inicio"]["cauce-agente.cmd"], h[1])
+        r = subprocess.run([sys.executable, ACT, "actualizar", "--paquete", self._paquete(), "--codigo", self.codigo, "--config", self.cfg],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((hashlib.sha256(open(bat, "rb").read()).hexdigest(), hashlib.sha256(open(acc, "rb").read()).hexdigest()), h)
+        # y si alguien lo cambiara durante la actualización, se detectaría: la comparación está en el informe
+        self.assertEqual(json.loads(r.stdout)["problemas"], [])
+
     def test_no_actualiza_con_el_agente_en_marcha(self):
         self._arrancar()
         r = self._actualizar(self._paquete())

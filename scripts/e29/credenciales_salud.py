@@ -8,6 +8,8 @@
   revocar  --id casa-x-g1          marca la credencial revocada y emite por TUBERÍA la lista para Cloudflare:
            python scripts/e29/credenciales_salud.py --data-dir <...> revocados | npx wrangler secret put SALUD_REVOCADOS
   maestro-emitir    por tubería: npx wrangler secret put SALUD_MAESTRO (una vez; el maestro no sale de la MSI ni de Cloudflare)
+  comprobar --id msi-prueba-g1 --url https://<host>/v1/salud      una consulta firmada v2 (solo lectura) con una credencial
+           del registro; muestra el código HTTP y si respondió el servicio de salud, nunca el secreto ni la IP
   listar   estado de cada credencial (sin secretos)
 
 No habla con Cloudflare, no abre puertos y no contacta a ningún domicilio.
@@ -21,7 +23,30 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
+import time  # noqa: E402
+import urllib.error  # noqa: E402
+import urllib.request  # noqa: E402
+
+from cauce import salud_auth  # noqa: E402
 from cauce.salud_auth import Registro, SaludAuthError  # noqa: E402
+
+USER_AGENT = "CauceSaludCheck/1.0 (laboratorio propio; solo lectura)"
+
+
+def consultar_v2(url: str, secreto: str, cred_id: str, timeout: float = 10.0) -> tuple[int, dict, str | None]:
+    """Una consulta firmada v2. Devuelve (HTTP, JSON, error). Sin reintentos ni redirecciones."""
+    rq = urllib.request.Request(url, headers={"Authorization": salud_auth.firma(secreto, cred_id, "GET"),
+                                              "User-Agent": USER_AGENT, "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(rq, timeout=timeout) as r:
+            try:
+                return r.status, json.loads(r.read(4096) or b"{}"), None
+            except ValueError:
+                return r.status, {}, None
+    except urllib.error.HTTPError as e:
+        return e.code, {}, None
+    except OSError as e:
+        return 0, {}, type(e).__name__
 
 
 def main(argv=None) -> int:
@@ -42,6 +67,9 @@ def main(argv=None) -> int:
     sub.add_parser("revocados")
     sub.add_parser("maestro-emitir")
     sub.add_parser("listar")
+    p = sub.add_parser("comprobar")
+    p.add_argument("--id", required=True)
+    p.add_argument("--url", required=True)
     a = ap.parse_args(argv)
     reg = Registro(a.data_dir)
     try:
@@ -75,6 +103,15 @@ def main(argv=None) -> int:
                 print("Se niega a escribir en pantalla: use una tubería hacia wrangler secret put SALUD_MAESTRO.", file=sys.stderr)
                 return 2
             sys.stdout.write(reg.maestro(crear=True))
+        elif a.cmd == "comprobar":
+            salud_auth.comprobar_url_servicio(a.url)
+            if a.id not in {c["id"] for c in reg.listar()}:
+                print("Ese id no está en el registro de esta MSI.", file=sys.stderr)
+                return 2
+            st, d, err = consultar_v2(a.url, salud_auth.derivar(reg.maestro(), a.id), a.id)
+            print(json.dumps({"id": a.id, "http": st, "servicio_de_salud": d.get("schema") == "cauce.salud/1" and d.get("ok") is True,
+                              **({"error": err} if err else {})}))
+            return 0 if st == 200 else 1
         else:
             for c in reg.listar():
                 print(f"{c['id']:<24} {c['estado']:<9} {c['domicilio']}  (autorización: {c['autorizacion']})")

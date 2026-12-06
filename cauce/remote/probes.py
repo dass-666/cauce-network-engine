@@ -240,6 +240,10 @@ def http_query(url: str, method: str, timeout: float, return_body_bytes: int = 0
                      "IP vista por el propio destino en esta misma conexión (cabecera X-Cauce-Observed-Ip).")
     if status in BLOCK_STATUSES:
         outcome, detail = "blocked_by_target", f"El destino respondió {status}: no se reintenta ni se cambia de conexión"
+    elif status == 401 and authorization:
+        # E29: el servicio rechazó NUESTRA firma (credencial revocada, desfasada o reloj desajustado). No es una pérdida de
+        # internet: la conexión funcionó. Se trata como restricción del servicio, nunca como motivo de conmutar.
+        outcome, detail = "rejected_by_service", "El servicio propio rechazó la firma (401): no es una pérdida de conexión"
     elif 200 <= status < 400:
         outcome, detail = "ok", "Respuesta recibida"
     else:

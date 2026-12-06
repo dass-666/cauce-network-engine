@@ -273,6 +273,40 @@ class Cli(unittest.TestCase):
         self.assertEqual(r.returncode, 4)
 
 
+class ComprobarV2(unittest.TestCase):
+    def test_consulta_firmada_v2_contra_un_servidor_que_verifica_como_el_servicio(self):
+        import http.server
+        import threading
+        sys.path.insert(0, os.path.join(RAIZ, "scripts", "e29"))
+        import credenciales_salud as cs
+        revocados = set()
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                ua = self.headers.get("User-Agent", "")
+                quien = sa.verificar(M, self.headers.get("Authorization", ""), "GET", revocados=frozenset(revocados))
+                ok = quien and not ua.startswith("Python-urllib")
+                self.send_response(200 if ok else 401)
+                self.send_header("Content-Length", "40")
+                self.end_headers()
+                self.wfile.write(json.dumps({"schema": "cauce.salud/1", "ok": True}).ljust(40).encode())
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            url = f"http://127.0.0.1:{srv.server_port}/v1/salud"
+            sec = sa.derivar(M, "msi-prueba-g1")
+            st, d, err = cs.consultar_v2(url, sec, "msi-prueba-g1")
+            self.assertEqual((st, d.get("ok"), err), (200, True, None))
+            revocados.add("msi-prueba-g1")
+            self.assertEqual(cs.consultar_v2(url, sec, "msi-prueba-g1")[0], 401)    # revocada
+            self.assertEqual(cs.consultar_v2(url, sa.derivar(M, "otra-casa-g1"), "msi-prueba-g1")[0], 401)   # secreto de otro id
+        finally:
+            srv.shutdown()
+
+
 class ServicioNode(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node no disponible")
     def test_prueba_del_servicio(self):

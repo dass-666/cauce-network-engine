@@ -107,11 +107,40 @@ def _agente_en_marcha(info: dict) -> bool:
     return False
 
 
+def _arranque(codigo: str) -> dict:
+    """Solo lectura: huellas de lo que arranca el agente (scripts junto al código, carpeta Inicio de Windows y tareas
+    programadas que mencionen cauce.remote). Se compara antes y después: la actualización no debe cambiar NADA de esto."""
+    out: dict = {"scripts_en_carpeta": {}, "inicio": {}, "tareas": {}}
+    for n in sorted(os.listdir(codigo)):
+        p = os.path.join(codigo, n)
+        if os.path.isfile(p) and n.lower().endswith((".cmd", ".bat", ".ps1", ".vbs", ".lnk", ".sh")):
+            out["scripts_en_carpeta"][n] = _sha(p)
+    inicio = os.environ.get("CAUCE_ARRANQUE_DIR") or (
+        os.path.join(os.environ["APPDATA"], "Microsoft", "Windows", "Start Menu", "Programs", "Startup") if os.environ.get("APPDATA") else None)
+    if inicio and os.path.isdir(inicio):
+        for n in sorted(os.listdir(inicio)):
+            p = os.path.join(inicio, n)
+            if os.path.isfile(p):
+                out["inicio"][n] = _sha(p)
+    if sys.platform == "win32":
+        try:
+            r = subprocess.run(["schtasks", "/query", "/fo", "csv", "/v"], capture_output=True, text=True, timeout=60)
+            for linea in r.stdout.splitlines():
+                if "cauce.remote" in linea.lower() or "cauce-nodo" in linea.lower():
+                    out["tareas"][linea.split('","')[1] if '","' in linea else "?"] = hashlib.sha256(linea.encode()).hexdigest()
+        except (OSError, subprocess.SubprocessError):
+            out["tareas"] = {"?": "no se pudo consultar"}
+    else:
+        out["tareas"] = {"(no aplica fuera de Windows)": ""}
+    return out
+
+
 def cmd_inspeccionar(a) -> dict:
     info = _sondear(a.codigo, a.config)
     info["codigo"] = os.path.abspath(a.codigo)
     info["huellas"] = _huellas(info["data_dir"])
     info["agente_en_marcha"] = _agente_en_marcha(info)
+    info["arranque"] = _arranque(os.path.abspath(a.codigo))
     return info
 
 
@@ -176,6 +205,8 @@ def cmd_actualizar(a) -> dict:
             problemas.append("cambió la configuración efectiva (escucha o destinos)")
         if despues.get("tokens") != antes.get("tokens"):
             problemas.append("cambiaron las credenciales del nodo")
+        if _arranque(codigo) != antes["arranque"]:
+            problemas.append("cambió el mecanismo de arranque (scripts, carpeta Inicio o tareas programadas)")
         if _huellas(despues["data_dir"]) != antes["huellas"]:
             problemas.append("cambiaron archivos de datos (credenciales o auditoría)")
         if antes.get("auditoria", {}).get("cadena_ok") and not despues.get("auditoria", {}).get("cadena_ok"):

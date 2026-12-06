@@ -440,8 +440,20 @@ class NodeAgent:
         ifaces = (lambda: snap["interfaces"]) if self._ifaces else None
         if t["kind"] == "tcp_connect":
             return probes.tcp_connect(t["address"], timeout, ifaces, source_ip=source_ip)
-        return probes.http_query(t["url"], "GET" if t["kind"] == "http_get" else "HEAD", timeout, 0, ifaces,
-                                 self._ssl_context, source_ip=source_ip)
+        return self._http(t, timeout, 0, ifaces, source_ip)       # E29: misma firma que las consultas, por la conexión medida
+
+    def _http(self, t: dict[str, Any], timeout: float, body_bytes: int, ifaces, source_ip: Optional[str]) -> dict[str, Any]:
+        """Única puerta de las consultas HTTP del agente (consultas, mediciones de conexión): firma si el destino lo pide y,
+        sin credencial, NO abre ninguna conexión."""
+        method = "GET" if t["kind"] == "http_get" else "HEAD"
+        auth, why = self._firma(t.get("firma"), method)
+        if why:
+            return {"ok": False, "outcome": why, "latency_ms": {"total": 0.0}, "link": None,
+                    "detail": "La credencial de salud de este destino no está disponible en este equipo: no se consulta"}
+        kw: dict[str, Any] = {"source_ip": source_ip} if source_ip else {}
+        if auth:
+            kw["authorization"] = auth
+        return probes.http_query(t["url"], method, timeout, body_bytes, ifaces, self._ssl_context, **kw)
 
     # --- trabajos -------------------------------------------------------
     def _admit(self, name: str, request_id: Optional[str]) -> Optional[dict[str, Any]]:
@@ -503,15 +515,7 @@ class NodeAgent:
         elif t["kind"] == "dns_resolve":
             r = probes.dns_resolve(t["host"], timeout, ifaces)      # el DNS del sistema no se puede enlazar a una IP
         else:
-            method = "GET" if t["kind"] == "http_get" else "HEAD"
-            auth, why = self._firma(t.get("firma"), method)
-            if why:     # E29: no se abre ninguna conexión
-                return {"ok": False, "outcome": why, "latency_ms": {"total": 0.0}, "link": None,
-                        "detail": "La credencial de salud de este destino no está disponible en este equipo: no se consulta"}
-            if auth:
-                kw["authorization"] = auth
-            r = probes.http_query(t["url"], method, timeout,
-                                  t.get("return_body_bytes", 0), ifaces, self._ssl_context, **kw)
+            r = self._http(t, timeout, t.get("return_body_bytes", 0), ifaces, source_ip)
         if r.get("link"):
             self._annotate_link(r["link"], snap)
             self._egress(r["link"], source_ip) if source_ip else self._egress(r["link"])
@@ -595,7 +599,7 @@ class NodeAgent:
                 result["link_used"] = self.links.note_job_link(sel[0], (r.get("link") or {}).get("local_ip"))
             if continuity:
                 result["continuity"] = continuity
-            if r["outcome"] == "blocked_by_target":
+            if r["outcome"] in ("blocked_by_target", "rejected_by_service"):   # E29: una firma rechazada tampoco se insiste
                 pause = float(self.limits["block_cooldown_s"])
                 ra = (r.get("http") or {}).get("retry_after") or ""
                 if ra.isdigit():
