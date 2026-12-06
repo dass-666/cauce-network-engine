@@ -44,6 +44,11 @@ ProbeFn = Callable[[str, str], dict[str, Any]]            # (destino de la lista
 SnapFn = Callable[[], dict[str, Any]]                     # snapshot de la caché de adaptadores
 
 
+# E29: resultados que NO demuestran pérdida de internet: el servicio limitó o rechazó la firma, o falta la credencial local.
+NO_ES_CAIDA = ("blocked_by_target", "rejected_by_service", "credential_missing", "credential_unreadable")
+CREDENCIAL_LOCAL = ("credential_missing", "credential_unreadable")
+
+
 class LinkError(Exception):
     def __init__(self, status: int, code: str, message: str):
         super().__init__(message)
@@ -202,14 +207,16 @@ class LinkManager:
             except Exception as e:   # noqa: BLE001 - una medición nunca tumba el hilo
                 r = {"ok": False, "outcome": type(e).__name__, "latency_ms": {}, "link": {}}
             got = (r.get("link") or {}).get("local_ip")
-            if r.get("outcome") == "blocked_by_target":
+            if r.get("outcome") in NO_ES_CAIDA:
+                local = r.get("outcome") in CREDENCIAL_LOCAL
                 with self._lock:
-                    ls.restricted_until = now + float(self.cont.get("restriction_pause_s", 900.0))
+                    ls.restricted_until = now + (60.0 if local else float(self.cont.get("restriction_pause_s", 900.0)))
                     ls.adapter, ls.local_ip, ls.state, ls.measured_at = ad, ip, "restringido", now
-                    ls.last_outcome = "blocked_by_target"
-                self._event("restriccion", f"{lid}: el servicio de medición respondió 403/429; se deja de medir contra "
-                                          "él durante la pausa. No es un fallo de la conexión ni provoca conmutación.",
-                            link=lid)
+                    ls.last_outcome = r.get("outcome")
+                self._event("restriccion", f"{lid}: " + (
+                    "la credencial de salud no está disponible en este equipo; no se midió. " if local else
+                    "el servicio de medición rechazó o limitó la petición (401/403/429); se deja de medir contra él durante "
+                    "la pausa. ") + "No es un fallo de la conexión ni provoca conmutación.", link=lid, outcome=r.get("outcome"))
                 continue
             ok = bool(r.get("ok")) and got == ip
             self._apply(lid, ok=ok, ms=(r.get("latency_ms") or {}).get("total"),
@@ -305,8 +312,8 @@ class LinkManager:
                 self._apply(lid, ok=True, ms=(r.get("latency_ms") or {}).get("total"), outcome="ok", adapter=ad,
                             local_ip=ad["ips"][0], verified=True, now=now)
                 return False
-            if r.get("outcome") == "blocked_by_target":
-                return False                           # restricción: nunca se trata como caída
+            if r.get("outcome") in NO_ES_CAIDA:
+                return False                           # restricción o credencial: nunca se trata como caída
             with self._lock:
                 ls.fails = max(ls.fails, int(self.cont.get("fail_after", 3)) - 1)
             self._apply(lid, ok=False, ms=None, outcome=r.get("outcome"), adapter=ad, local_ip=ad["ips"][0],

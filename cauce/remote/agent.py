@@ -33,6 +33,7 @@ from ..audit import AuditLog
 from ..tokens import SCOPE_READ, AccessLog, Principal, TokenError, TokenStore
 from . import NODE_API, NODE_PREFIX, SERVICE
 from . import probes
+from .. import salud_auth
 from .ifcache import FRESH, InterfaceCache
 from .links import LinkError, LinkManager
 from .netcheck import detect_tailscale_ip, resolve_listen_host
@@ -45,7 +46,7 @@ INTERFACES_MAX_AGE_S = 300.0     # más antigua que esto, la medición no se usa
 # Al arrancar NO se espera a la primera medición: el servidor atiende enseguida y responde «pending» hasta que llegue.
 _REQ_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 JOB_FIELDS = {"target", "request_id", "link"}     # E27: «link» opcional (id de conexión del nodo o «auto»)
-FEATURES = ["links", "ops_journal", "location", "request_lookup"]   # E27: el coordinador detecta así un agente multiconexión
+FEATURES = ["links", "ops_journal", "location", "request_lookup", "health_auth"]   # E27: el coordinador detecta así un agente multiconexión
 RESULTS_ROTATE_BYTES = 5_000_000
 RESULTS_KEEP_LINES = 2000
 # E27.1: índice de identificadores YA usados. No se recorta al rotar results.jsonl: la protección contra duplicados no
@@ -225,8 +226,13 @@ class NodeAgent:
                 self._egress_cache = {"by_ip": {}}
             cached = self._egress_cache["by_ip"].get(key)
         if not cached or time.time() - cached["checked_at"] > EGRESS_TTL_S:
-            cached = probes.egress_lookup(eg["url"], float(self.limits["timeout_s"]), None, self._ssl_context,
-                                          source_ip=source_ip)
+            auth, why = self._firma(eg.get("firma"))
+            if why:
+                cached = {"ok": False, "ip": None, "local_ip": None, "checked_at": round(time.time(), 3),
+                          "detail": "credencial de salud no disponible en este equipo"}
+            else:
+                cached = probes.egress_lookup(eg["url"], float(self.limits["timeout_s"]), None, self._ssl_context,
+                                              source_ip=source_ip, authorization=auth)
             with self._state:
                 self._egress_cache["by_ip"][key] = cached
         if not cached["ok"]:
@@ -434,8 +440,20 @@ class NodeAgent:
         ifaces = (lambda: snap["interfaces"]) if self._ifaces else None
         if t["kind"] == "tcp_connect":
             return probes.tcp_connect(t["address"], timeout, ifaces, source_ip=source_ip)
-        return probes.http_query(t["url"], "GET" if t["kind"] == "http_get" else "HEAD", timeout, 0, ifaces,
-                                 self._ssl_context, source_ip=source_ip)
+        return self._http(t, timeout, 0, ifaces, source_ip)       # E29: misma firma que las consultas, por la conexión medida
+
+    def _http(self, t: dict[str, Any], timeout: float, body_bytes: int, ifaces, source_ip: Optional[str]) -> dict[str, Any]:
+        """Única puerta de las consultas HTTP del agente (consultas, mediciones de conexión): firma si el destino lo pide y,
+        sin credencial, NO abre ninguna conexión."""
+        method = "GET" if t["kind"] == "http_get" else "HEAD"
+        auth, why = self._firma(t.get("firma"), method)
+        if why:
+            return {"ok": False, "outcome": why, "latency_ms": {"total": 0.0}, "link": None,
+                    "detail": "La credencial de salud de este destino no está disponible en este equipo: no se consulta"}
+        kw: dict[str, Any] = {"source_ip": source_ip} if source_ip else {}
+        if auth:
+            kw["authorization"] = auth
+        return probes.http_query(t["url"], method, timeout, body_bytes, ifaces, self._ssl_context, **kw)
 
     # --- trabajos -------------------------------------------------------
     def _admit(self, name: str, request_id: Optional[str]) -> Optional[dict[str, Any]]:
@@ -473,6 +491,19 @@ class NodeAgent:
                     self._by_request.popitem(last=False)
         return None
 
+    def _firma(self, f: Optional[dict[str, str]], metodo: str = "GET") -> tuple[Optional[str], Optional[str]]:
+        """E29: (cabecera Authorization de ESTA petición, motivo de no poder firmar). Sin credencial instalada o con
+        un almacén ilegible NO se consulta: no hay envío sin firma a un servicio que la exige."""
+        if not f:
+            return None, None
+        try:
+            secreto = salud_auth.leer_credencial(self.cfg["data_dir"], f["id"])
+        except OSError:
+            return None, "credential_unreadable"
+        if not secreto:
+            return None, "credential_missing"
+        return salud_auth.firma(secreto, f["id"], metodo), None
+
     def _exec(self, t: dict[str, Any], source_ip: Optional[str]) -> dict[str, Any]:
         timeout = float(self.limits["timeout_s"])
         # Una sola lectura de la caché por consulta: la interfaz atribuida y su hora/edad salen de la misma medición.
@@ -484,8 +515,7 @@ class NodeAgent:
         elif t["kind"] == "dns_resolve":
             r = probes.dns_resolve(t["host"], timeout, ifaces)      # el DNS del sistema no se puede enlazar a una IP
         else:
-            r = probes.http_query(t["url"], "GET" if t["kind"] == "http_get" else "HEAD", timeout,
-                                  t.get("return_body_bytes", 0), ifaces, self._ssl_context, **kw)
+            r = self._http(t, timeout, t.get("return_body_bytes", 0), ifaces, source_ip)
         if r.get("link"):
             self._annotate_link(r["link"], snap)
             self._egress(r["link"], source_ip) if source_ip else self._egress(r["link"])
@@ -569,7 +599,7 @@ class NodeAgent:
                 result["link_used"] = self.links.note_job_link(sel[0], (r.get("link") or {}).get("local_ip"))
             if continuity:
                 result["continuity"] = continuity
-            if r["outcome"] == "blocked_by_target":
+            if r["outcome"] in ("blocked_by_target", "rejected_by_service"):   # E29: una firma rechazada tampoco se insiste
                 pause = float(self.limits["block_cooldown_s"])
                 ra = (r.get("http") or {}).get("retry_after") or ""
                 if ra.isdigit():
@@ -613,6 +643,9 @@ class NodeAgent:
             "targets": {n: {"kind": t["kind"], "destination": t.get("url") or t.get("address") or t.get("host"),
                             "note": t.get("note", "")}
                         | ({"service": t["service"]} if t.get("service") else {})
+                        | ({"auth": {"scheme": "cauce.salud/2", "id": t["firma"]["id"],
+                                     "installed": t["firma"]["id"] in salud_auth.credenciales_instaladas(self.cfg["data_dir"])}}
+                           if t.get("firma") else {})
                         | ({"links": t["links"]} if t.get("links") else {}) for n, t in self.targets.items()},
             "limits": self.limits, "cooling_down": cooling,
             "egress_check_configured": bool(self.cfg.get("egress_check")),

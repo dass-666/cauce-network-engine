@@ -3,7 +3,8 @@
 Propiedades que este módulo garantiza por construcción:
 
 - Solo GET, HEAD, apertura de conexión TCP (sin enviar datos) y resolución de nombres.
-- Cabeceras fijas: nunca cookies, ``Authorization`` ni cuerpo de petición.
+- Cabeceras fijas: nunca cookies ni cuerpo de petición. ``Authorization`` solo lo añade el agente (E29) con la firma
+  de salud de una credencial individual, hacia un destino propio configurado con ``firma`` (caduca en 2 minutos).
 - No se siguen redirecciones (un destino de la lista blanca no puede llevar el tráfico a otro sitio):
   se informa el código 3xx y la cabecera ``Location`` tal cual.
 - TLS siempre verificado con el almacén de certificados del sistema.
@@ -173,7 +174,7 @@ def dns_resolve(host: str, timeout: float, interfaces: Optional[Interfaces] = No
 
 def http_query(url: str, method: str, timeout: float, return_body_bytes: int = 0,
                interfaces: Optional[Interfaces] = None, ssl_context: Optional[ssl.SSLContext] = None,
-               source_ip: Optional[str] = None) -> dict[str, Any]:
+               source_ip: Optional[str] = None, authorization: Optional[str] = None) -> dict[str, Any]:
     if method not in ("GET", "HEAD"):
         raise ValueError("Solo GET o HEAD")
     u = urlsplit(url)
@@ -201,6 +202,8 @@ def http_query(url: str, method: str, timeout: float, return_body_bytes: int = 0
         hc.putheader("User-Agent", USER_AGENT)
         hc.putheader("Accept", "*/*")
         hc.putheader("Accept-Encoding", "identity")
+        if authorization:       # E29: SOLO la firma de salud (caduca en 2 min), nunca un secreto ni una cookie
+            hc.putheader("Authorization", authorization)
         hc.putheader("Connection", "close")
         hc.endheaders()
         r = hc.getresponse()
@@ -237,6 +240,10 @@ def http_query(url: str, method: str, timeout: float, return_body_bytes: int = 0
                      "IP vista por el propio destino en esta misma conexión (cabecera X-Cauce-Observed-Ip).")
     if status in BLOCK_STATUSES:
         outcome, detail = "blocked_by_target", f"El destino respondió {status}: no se reintenta ni se cambia de conexión"
+    elif status == 401 and authorization:
+        # E29: el servicio rechazó NUESTRA firma (credencial revocada, desfasada o reloj desajustado). No es una pérdida de
+        # internet: la conexión funcionó. Se trata como restricción del servicio, nunca como motivo de conmutar.
+        outcome, detail = "rejected_by_service", "El servicio propio rechazó la firma (401): no es una pérdida de conexión"
     elif 200 <= status < 400:
         outcome, detail = "ok", "Respuesta recibida"
     else:
@@ -245,10 +252,11 @@ def http_query(url: str, method: str, timeout: float, return_body_bytes: int = 0
 
 
 def egress_lookup(url: str, timeout: float, interfaces: Optional[Interfaces] = None,
-                  ssl_context: Optional[ssl.SSLContext] = None, source_ip: Optional[str] = None) -> dict[str, Any]:
+                  ssl_context: Optional[ssl.SSLContext] = None, source_ip: Optional[str] = None,
+                  authorization: Optional[str] = None) -> dict[str, Any]:
     """Pregunta a un servidor PROPIO qué IP ve. Acepta cabecera X-Cauce-Observed-Ip, JSON {"ip": ...} o texto plano."""
     r = http_query(url, "GET", timeout, return_body_bytes=256, interfaces=interfaces, ssl_context=ssl_context,
-                   source_ip=source_ip)
+                   source_ip=source_ip, authorization=authorization)
     out = {"ok": False, "ip": None, "local_ip": r["link"]["local_ip"], "checked_at": round(time.time(), 3),
            "detail": r["detail"]}
     if r["outcome"] != "ok":

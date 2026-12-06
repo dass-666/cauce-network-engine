@@ -33,7 +33,7 @@ Un proxy acepta «llévame a esta dirección». El agente no puede:
    añadir ni cambiar destinos; solo quien administra el equipo remoto.
 3. Solo hay cuatro tipos de consulta: `http_get`, `http_head`, `tcp_connect` (abre y cierra, sin enviar datos) y
    `dns_resolve`. No existe POST, PUT, DELETE ni `CONNECT` hacia fuera.
-4. Cabeceras fijas. Nunca se envían cookies, `Authorization` ni cuerpo. La credencial del nodo jamás llega al destino.
+4. Cabeceras fijas. Nunca se envían cookies ni cuerpo. La credencial del nodo jamás llega al destino. Única excepción (E29): un destino configurado con `firma` recibe `Authorization: CauceSalud …`, la firma de 2 minutos de una credencial individual, y solo hacia `https://<servicio propio>/v1/salud` (ver [E29_AUTENTICACION_SALUD.md](E29_AUTENTICACION_SALUD.md)).
 5. No se siguen redirecciones: se devuelve el `3xx` y su `Location`, sin visitarla.
 6. Del cuerpo de la respuesta solo vuelven tamaño y SHA-256. Los primeros bytes (máx. 64 KiB) solo si el destino lo
    tiene permitido con `return_body_bytes` en la configuración del nodo.
