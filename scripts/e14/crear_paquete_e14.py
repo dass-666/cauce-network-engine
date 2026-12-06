@@ -29,6 +29,9 @@ SALIDA = Path(os.environ.get("CAUCE_E14_PAQUETES") or HOME / "cauce-e14-paquetes
 BUNDLE = "cauce-network-engine.bundle"
 
 PAQUETE_DIR = AQUI / "paquete"
+# E30: el archivo de versiones de la candidata (por defecto versiones_e14.json; la candidata E30 usa el manifiesto
+# único scripts/distribucion/manifiesto.json). Debe estar dentro del clon: se guarda su ruta relativa en el paquete.
+VERSIONES = Path(os.environ.get("CAUCE_E10_VERSIONES") or AQUI / "versiones_e14.json").resolve()
 ARCHIVOS_INSTALADOR = ("candidata.ps1", "INSTALAR_CANDIDATA.cmd", "ACTUALIZAR_CANDIDATA.cmd")
 
 
@@ -55,7 +58,13 @@ def crear() -> int:
     if rama == "HEAD":
         print("ERROR: el clon está desacoplado (sin rama): ponga la rama de la candidata")
         return 2
-    v = json.loads((AQUI / "versiones_e14.json").read_text("utf-8"))
+    try:
+        rel_v = VERSIONES.relative_to(RAIZ.resolve()).as_posix()
+    except ValueError:
+        print(f"ERROR: el archivo de versiones {VERSIONES} no está dentro de este clon")
+        return 2
+    v = json.loads(VERSIONES.read_text("utf-8"))
+    par = (v.get("perfiles") or {}).get("candidata_paralela") or {}
     SALIDA.mkdir(parents=True, exist_ok=True)
     zpath = SALIDA / f"cauce-e14-candidata-{commit[:7]}.zip"
     with tempfile.TemporaryDirectory() as td:
@@ -72,7 +81,14 @@ def crear() -> int:
             "descarga": "Monitor, Forms y el coordinador de nodos los descarga el instalador de GitHub en su commit exacto",
             "requisitos": ["Windows 11", "Python 3.10+", "git", "acceso a GitHub durante la instalación"],
             "consultas_automaticas": "pausadas por defecto",
+            "versiones": rel_v,
         }
+        if v.get("esquema") == "cauce.distribucion/1":      # E30: manifiesto único con perfil de instalación paralela
+            man["nombre"] = f"{v.get('nombre')} · candidata paralela (laboratorio)"
+            man["instalacion"] = {"desplazamiento": par.get("desplazamiento", 400), "puerto_citas": par.get("puerto_citas"),
+                                  "versiones": rel_v, "carpeta_propuesta": par.get("carpeta_propuesta")}
+            man["chromium"] = v.get("chromium")
+            man["publicador_nodos"] = "apagado: solo con autorización guardada (e14.py nodos activar --por --motivo)"
         with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(b, BUNDLE)
             z.writestr("manifiesto.json", json.dumps(man, ensure_ascii=False, indent=2))
@@ -138,9 +154,19 @@ def verificar(zpath: str) -> int:
         subprocess.run(["git", "-C", str(clon), "checkout", "-q", "--detach", ne["commit"]], capture_output=True)
         head = subprocess.run(["git", "-C", str(clon), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
         ver(head == ne["commit"], "el clon del bundle está en el commit del manifiesto", head[:7])
-        vj = json.loads((clon / "scripts" / "e14" / "versiones_e14.json").read_text("utf-8"))
+        rel_v = man.get("versiones") or "scripts/e14/versiones_e14.json"
+        vj = json.loads((clon / rel_v).read_text("utf-8"))
         for k in ("monitor", "forms", "coordinador_nodos"):
-            ver(vj[k]["commit"] == man[k]["commit"] and len(man[k]["commit"]) == 40, f"{k}: commit del manifiesto = versiones_e14.json", man[k]["commit"][:7])
+            ver(vj[k]["commit"] == man[k]["commit"] and len(man[k]["commit"]) == 40, f"{k}: commit del manifiesto = {Path(rel_v).name}", man[k]["commit"][:7])
+        if man.get("instalacion"):
+            sys.path.insert(0, str(clon / "scripts" / "distribucion"))
+            try:
+                import puertos as _P
+                ocupados = [c for c in _P.no_declaradas()]
+                ver(not ocupados, "tabla de puertos del clon sin coincidencias no declaradas",
+                    f"candidata +{man['instalacion']['desplazamiento']}, citas {man['instalacion'].get('puerto_citas')}")
+            finally:
+                sys.path.pop(0)
         for k in ("monitor", "forms", "coordinador_nodos"):
             url = f"https://codeload.github.com/{man[k]['repo']}/zip/{man[k]['commit']}"
             try:

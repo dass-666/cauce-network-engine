@@ -54,7 +54,8 @@ class Panel:
         est.pack(fill="x", padx=12, pady=6)
         self.filas: dict[str, tuple[tk.Label, ttk.Label]] = {}
         for i, (clave, titulo) in enumerate((("network_engine", "Network Engine"), ("monitor", "Monitor"), ("forms", "Forms"),
-                                             ("portal", "Portal propio"), ("aislado", "Puesto aislado"), ("firma", "Firma"))):
+                                             ("portal", "Portal propio"), ("aislado", "Puesto aislado"), ("firma", "Firma"),
+                                             ("nodos", "Nodos remotos"), ("paradas", "Paradas"))):
             punto = tk.Label(est, text="●", fg=COLOR["gris"], font=("Segoe UI", 12))
             punto.grid(row=i // 2, column=(i % 2) * 3, sticky="w", padx=(0, 4))
             ttk.Label(est, text=titulo, width=15).grid(row=i // 2, column=(i % 2) * 3 + 1, sticky="w")
@@ -183,6 +184,19 @@ class Panel:
                 self.fila("firma", "mal", "NO válida: " + ", ".join(fir.get("fallos") or []))
             else:
                 self.fila("firma", "gris", "se comprueba con Monitor en marcha")
+        # E30 · T1: el publicador de nodos solo funciona con autorización guardada (e14.py nodos activar)
+        aut = s.get("publicador_nodos") or {}
+        if aut.get("forzado_apagado"):
+            self.fila("nodos", "gris", "apagado forzado")
+        elif aut.get("efectivo"):
+            self.fila("nodos", "aviso", ("AUTORIZADO · en marcha" if aut.get("en_marcha") else "AUTORIZADO · detenido")
+                      + f" ({aut.get('por')})")
+        else:
+            self.fila("nodos", "ok", "apagado (sin autorización): no contacta nodos")
+        # E30 · T7a: paradas inesperadas registradas (la causa no se deduce)
+        par = s.get("paradas") or {}
+        n = par.get("paradas_inesperadas") or 0
+        self.fila("paradas", "aviso" if n else "ok", f"{n} inesperada(s) registradas" if n else "sin paradas inesperadas")
         des = lab.get("desactualizado") or []
         if des:
             avisos.append("La instalación no corresponde a este paquete: " + "; ".join(des))

@@ -718,6 +718,19 @@ class Publicador:
             self._error(e)
 
 
+def autorizado(datos: str) -> bool:
+    """E30 · T1: con ``--exigir-autorizacion`` (lo pasa e14.py) el publicador solo funciona mientras
+    ``publicador_nodos.json`` diga ``activo: true`` y no haya apagado forzado. Falla cerrado ante cualquier duda."""
+    if os.environ.get("CAUCE_E14_SIN_NODOS") == "1":
+        return False
+    try:
+        with open(os.path.join(datos, "publicador_nodos.json"), encoding="utf-8") as fh:
+            d = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    return isinstance(d, dict) and d.get("esquema") == "cauce.e30.publicador/1" and d.get("activo") is True
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
 
@@ -726,6 +739,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     home = os.path.expanduser("~")
     coord_dir = opt("--coordinador", os.path.join(home, "cauce-nodo-remoto"))
     datos = opt("--datos", os.path.join(home, "cauce-lab-e14", "datos", "network-engine"))
+    exigir = "--exigir-autorizacion" in argv
+    if exigir and not autorizado(datos):
+        print("Publicador de nodos remotos SIN autorización (apagado por defecto): no se contacta ningún nodo.")
+        return 0
     sys.path.insert(0, coord_dir)
     try:
         from cauce.remote.coordinator import Coordinator
@@ -746,6 +763,13 @@ def main(argv: Optional[list[str]] = None) -> int:
         fh.write(str(os.getpid()))
     pub = Publicador(Coordinator(opt("--datos-coordinador")), datos)
     while True:
+        if exigir and not autorizado(datos):            # E30 · T1: retirar la autorización lo para en la vuelta siguiente
+            print("Autorización del publicador retirada: se detiene sin contactar más nodos.")
+            try:
+                os.unlink(pf)
+            except OSError:
+                pass
+            return 0
         pub.tick()
         time.sleep(TICK_S)
 

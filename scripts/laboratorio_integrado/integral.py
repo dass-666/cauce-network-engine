@@ -138,9 +138,12 @@ class Integral:
     def p01_versiones(self) -> dict:
         v = self.lab.comprobar_versiones()
         venvs = {k: Path(self.lab.py(k)) != Path(sys.executable) for k in ("monitor", "forms")}
-        chromium = self.lab.navegadores.exists() and any(self.lab.navegadores.iterdir())
+        # E30 · T2: lo que cuenta es la comprobación de arranque guardada al instalar (también con un Chromium externo)
+        nf = self.lab.estado.get("navegador_forms")
+        chromium = (f"comprobado, versión {nf.get('version')}" if isinstance(nf, dict) and nf.get("ok") else
+                    "sí, sin comprobar" if self.lab.navegadores.exists() and any(self.lab.navegadores.iterdir()) else "no")
         return {"estado": PASA if v["ok"] else FALLA, "detalle": f"Python {v['python']}; entornos propios {venvs}; "
-                f"Chromium de Forms {'sí' if chromium else 'no'}", "versiones": v["detalle"]}
+                f"Chromium de Forms {chromium}", "versiones": v["detalle"]}
 
     def p02_puertos(self) -> dict:
         p = self.lab.comprobar_puertos()
