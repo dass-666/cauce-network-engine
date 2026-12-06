@@ -801,7 +801,7 @@ def restaurar(zpath: str) -> int:
 def desinstalar(borrar_datos: bool) -> int:
     """Quita los PROGRAMAS de E14. Conserva datos, informes y respaldos salvo --borrar-datos + frase. Nunca toca la
     cuenta restringida, sus permisos, el cortafuegos, los filtros ni E11/E12/E13."""
-    modo_aislado()
+    aislado = modo_aislado()
     lab = E.e10_lab()
     if not lab.exists():
         E.decir("E14 no está instalada.")
@@ -827,7 +827,10 @@ def desinstalar(borrar_datos: bool) -> int:
         else:
             continue
         quitados.append(nombre)
-    for x in (PA.raiz() / "forms-e14", PA.raiz() / "ms-playwright-e14", PA.raiz() / "config-e14", PA.raiz() / "forms-e14.anterior"):
+    # E31: lo compartido con E14 (C:\CauceConector y su acceso directo) solo se toca si ESTA instalación usa el puesto
+    # aislado. Una instalación paralela (sin aislar) NUNCA lo borra: pertenece a la E14 del equipo.
+    for x in ((PA.raiz() / "forms-e14", PA.raiz() / "ms-playwright-e14", PA.raiz() / "config-e14",
+               PA.raiz() / "forms-e14.anterior") if aislado else ()):
         if x.is_dir():
             shutil.rmtree(x, ignore_errors=True)
             quitados.append(str(x))
@@ -835,13 +838,13 @@ def desinstalar(borrar_datos: bool) -> int:
     if nav.is_dir():
         shutil.rmtree(nav, ignore_errors=True)          # el navegador no es un dato: se reinstala
     if borrar_datos:
-        for x in (lab / "datos", lab / "informes", lab / "registros", _datos_puesto()):
+        for x in (lab / "datos", lab / "informes", lab / "registros", *((_datos_puesto(),) if aislado else ())):
             shutil.rmtree(x, ignore_errors=True)
         try:
             lab.rmdir()
         except OSError:
             pass
-    for nombre in ("Cauce E14.lnk",):
+    for nombre in (("Cauce E14.lnk",) if aislado else ()):
         acceso = _home / "Desktop" / nombre
         if acceso.exists():
             acceso.unlink()
@@ -855,6 +858,10 @@ def desinstalar(borrar_datos: bool) -> int:
 def acceso_directo() -> int:
     """Acceso «Cauce E14» en el escritorio: abre el panel sin terminal (pythonw)."""
     if os.name != "nt":
+        return 0
+    if os.environ.get("CAUCE_E14_SIN_AISLAR") == "1":
+        # E31: una instalación paralela (la candidata) usaría el MISMO nombre que el acceso de E14 y lo pisaría
+        E.decir("Acceso directo NO creado: esta es una instalación paralela y «Cauce E14.lnk» es el de la E14 del equipo.")
         return 0
     pyw = Path(sys.executable).with_name("pythonw.exe")
     destino = _home / "Desktop" / "Cauce E14.lnk"

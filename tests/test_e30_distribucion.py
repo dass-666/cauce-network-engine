@@ -198,6 +198,24 @@ class CombinacionTest(unittest.TestCase):
         self.assertTrue((base / "resultados" / "contratos_monitor.xml").exists())
 
 
+class PaqueteE31Test(unittest.TestCase):
+    def test_el_paquete_e30_lleva_sus_documentos_y_no_los_de_e14(self):
+        sys.path.insert(0, str(RAIZ / "scripts" / "e14"))
+        import crear_paquete_e14 as CP
+        docs = CP.documentos("cauce.distribucion/1")
+        self.assertTrue(all(d.startswith(("E30_", "E31_")) for d in docs), docs)
+        self.assertTrue(set(CP.documentos(None)) == set(CP.DOCS_E14))
+        faltan = [d for d in docs if not (RAIZ / "docs" / d).exists()]
+        self.assertEqual(faltan, [], f"el paquete anuncia documentos que no existen: {faltan}")
+
+    def test_el_instalador_paralelo_aparta_la_raiz_de_lo_compartido_con_e14(self):
+        raw = (RAIZ / "scripts" / "e14" / "paquete" / "candidata.ps1").read_bytes()
+        self.assertTrue(raw.startswith(b"\xef\xbb\xbf"), "candidata.ps1 debe conservar su BOM (PowerShell 5.1 y los acentos)")
+        t = raw.decode("utf-8")
+        self.assertIn("CAUCE_CONECTOR_RAIZ = Join-Path (Split-Path $lab -Parent) 'sin-conector'", t)
+        self.assertIn("CAUCE_CONECTOR_RAIZ=$dest\\sin-conector", t)
+
+
 class PuertosTest(unittest.TestCase):
     def test_desplazamientos_declarados_iguales_que_en_el_codigo(self):
         for n in ("e11", "e12", "e13", "e14"):

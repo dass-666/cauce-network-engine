@@ -365,5 +365,69 @@ class ArranqueAlIniciarSesionTest(unittest.TestCase):
                                               ejecutar=lambda o: self.fail("no debe ejecutarse"))
         self.assertFalse(r["ejecutada"])
 
-if __name__ == "__main__":
-    unittest.main()
+class DesinstalarNoTocaLoDeE14Test(unittest.TestCase):
+    """E31: desinstalar una instalación PARALELA (sin aislar) no puede borrar nada de la E14 del equipo
+    (C:\\CauceConector\\forms-e14, ms-playwright-e14, config-e14 y el acceso «Cauce E14.lnk»)."""
+
+    def _escenario(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        lab_dir = d / "candidata" / "cauce-lab-e14"
+        (lab_dir / "datos").mkdir(parents=True)
+        (lab_dir / "network-engine").mkdir()
+        raiz = d / "CauceConector"
+        for n in ("forms-e14", "ms-playwright-e14", "config-e14", "forms-e14.anterior", "trabajo/e14"):
+            (raiz / n).mkdir(parents=True)
+            (raiz / n / "dato.txt").write_text("de E14", "utf-8")
+        home = d / "home"
+        (home / "Desktop").mkdir(parents=True)
+        (home / "Desktop" / "Cauce E14.lnk").write_text("acceso de E14", "utf-8")
+        return d, lab_dir, raiz, home
+
+    def _desinstalar(self, d, lab_dir, raiz, home, sin_aislar, borrar_datos=False):
+        env = {"CAUCE_E10_DESPLAZAMIENTO": "600", "CAUCE_E14_LAB": str(lab_dir), "CAUCE_E10_LAB": str(lab_dir),
+               "CAUCE_E10_RESPALDOS": str(d / "resp"), "CAUCE_CONECTOR_RAIZ": str(raiz), "USERPROFILE": str(home),
+               "HOME": str(home), "CAUCE_E14_SIN_AISLAR": "1" if sin_aislar else "0"}
+        with mock.patch.dict(os.environ, env):
+            m = _cargar_e14(str(lab_dir))
+            m._home = home
+            with mock.patch.object(m, "e14_en_marcha", return_value=False), \
+                    mock.patch.object(m, "respaldar", return_value="resp.zip"), \
+                    mock.patch("builtins.input", return_value="BORRAR DATOS E14"):
+                return m.desinstalar(borrar_datos)
+
+    def test_una_instalacion_paralela_no_borra_nada_de_e14(self):
+        d, lab_dir, raiz, home = self._escenario()
+        self.assertEqual(self._desinstalar(d, lab_dir, raiz, home, sin_aislar=True, borrar_datos=True), 0)
+        for n in ("forms-e14", "ms-playwright-e14", "config-e14", "forms-e14.anterior", "trabajo/e14"):
+            self.assertTrue((raiz / n / "dato.txt").exists(), f"se borró {n} de E14")
+        self.assertTrue((home / "Desktop" / "Cauce E14.lnk").exists(), "se borró el acceso de E14")
+        self.assertFalse((lab_dir / "network-engine").exists(), "sí debía quitar sus propios programas")
+
+    def test_la_instalacion_aislada_sigue_quitando_lo_suyo(self):
+        d, lab_dir, raiz, home = self._escenario()
+        with mock.patch.dict(os.environ, {"CAUCE_E10_DESPLAZAMIENTO": "600", "CAUCE_E14_LAB": str(lab_dir),
+                                          "CAUCE_E10_LAB": str(lab_dir), "CAUCE_E10_RESPALDOS": str(d / "resp"),
+                                          "CAUCE_CONECTOR_RAIZ": str(raiz), "USERPROFILE": str(home)}):
+            m = _cargar_e14(str(lab_dir))
+            m._home = home
+            with mock.patch.object(m, "modo_aislado", return_value=True), \
+                    mock.patch.object(m, "e14_en_marcha", return_value=False), \
+                    mock.patch.object(m, "respaldar", return_value="resp.zip"):
+                self.assertEqual(m.desinstalar(False), 0)
+        self.assertFalse((raiz / "forms-e14").exists())
+        self.assertFalse((home / "Desktop" / "Cauce E14.lnk").exists())
+
+    def test_una_instalacion_paralela_no_pisa_el_acceso_directo_de_e14(self):
+        d, lab_dir, raiz, home = self._escenario()
+        with mock.patch.dict(os.environ, {"CAUCE_E10_DESPLAZAMIENTO": "600", "CAUCE_E14_LAB": str(lab_dir),
+                                          "CAUCE_E10_LAB": str(lab_dir), "CAUCE_E14_SIN_AISLAR": "1",
+                                          "USERPROFILE": str(home)}):
+            m = _cargar_e14(str(lab_dir))
+            m._home = home
+            with mock.patch.object(m.os, "name", "nt"), mock.patch.object(m.subprocess, "run") as run:
+                self.assertEqual(m.acceso_directo(), 0)
+            run.assert_not_called()
+        self.assertEqual((home / "Desktop" / "Cauce E14.lnk").read_text("utf-8"), "acceso de E14")
+

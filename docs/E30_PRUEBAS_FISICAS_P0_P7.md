@@ -39,11 +39,14 @@ El paquete lleva NE como `git bundle` (commit exacto) y un manifiesto con:
 
 ## P0 · Antes de instalar (solo lectura)
 
-1. Desde el clon de la candidata, ejecutar `python scripts\distribucion\puertos.py --ocupacion`. Ningún puerto de la
-   candidata debe estar ocupado; si hay alguno, la salida dice **qué proceso** lo ocupa.
+> **Sustituido por `E31_ACEPTACION_FISICA.md` (§3).** Antes de instalar no existe todavía el clon de la candidata, así
+> que los pasos de abajo que lo usan no se pueden hacer; E31 trae las comprobaciones previas que sí se pueden.
+
+1. Desde el clon de la candidata (solo después de P1), `python scripts\distribucion\puertos.py --ocupacion`. Ningún puerto
+   de la candidata debe estar ocupado; si hay alguno, la salida dice **qué proceso** lo ocupa.
 2. `D:\Cauce\candidata-e30` no existe o está vacía, y hay más de 3 GB libres en D:.
 3. Ejecutar `python scripts\distribucion\combinacion.py verificar --monitor ... --forms ...` con los clones del
-   paquete: 11/11 OK.
+   paquete: 12/12 OK.
 4. `crear_paquete_e14.py --verificar <zip>` sin fallos. Desde la nube, Forms da 403 en codeload; en la MSI debe pasar.
 
 ## P1 · Instalación
@@ -102,8 +105,9 @@ Dejar una incierta y comprobar estos tres puntos:
 
 1. `ejecutar.cmd respaldar` y después `ejecutar.cmd restaurar <respaldo>`. Los datos deben volver y el publicador debe
    quedar **apagado** tras restaurar (T1).
-2. Ejecutar `ejecutar.cmd desinstalar`. Debe borrar solo `D:\Cauce\candidata-e30`. Comprobar E14 intacta con
-   `compatibilidad_e14.py`.
+2. Ejecutar `ejecutar.cmd desinstalar`. Quita solo los **programas** de la candidata y conserva datos y respaldos; la
+   carpeta `D:\Cauce\candidata-e30` se borra a mano. Comprobar E14 intacta con la foto de E31 (§3, 0.5) y con
+   `compatibilidad_e14.py`. (Antes de E31, `desinstalar` también borraba lo compartido con E14: corregido.)
 
 ## Lo que no se prueba aquí
 

@@ -98,7 +98,7 @@ def crear() -> int:
                     z.writestr(f, raw)
                 else:
                     z.write(PAQUETE_DIR / f, f)
-            for doc in ("CANDIDATA_E14.md", "ACTUALIZACION_E14.md", "ORDEN_FUSION_E14.md"):
+            for doc in documentos(v.get("esquema")):
                 if (RAIZ / "docs" / doc).exists():
                     z.write(RAIZ / "docs" / doc, doc)
     zpath.with_suffix(".zip.sha256").write_text(f"{sha256(zpath)}  {zpath.name}\n", "utf-8")
@@ -120,6 +120,16 @@ def _commit_por_git(repo: str, commit: str, td: Path) -> tuple[bool, str]:
         return h == commit, "git fetch del commit exacto"
     except (OSError, subprocess.SubprocessError) as e:
         return False, type(e).__name__
+
+
+DOCS_E14 = ("CANDIDATA_E14.md", "ACTUALIZACION_E14.md", "ORDEN_FUSION_E14.md")
+# E31: el paquete E30 lleva SUS documentos. Los de E14 describen otra combinación (commits y PR del 02-12) y confundían.
+DOCS_E30 = ("E30_NOTAS_DE_VERSION.md", "E30_PRUEBAS_FISICAS_P0_P7.md", "E30_PERFIL_OPERATIVO.md",
+            "E31_ACEPTACION_FISICA.md")
+
+
+def documentos(esquema: str | None) -> tuple:
+    return DOCS_E30 if esquema == "cauce.distribucion/1" else DOCS_E14
 
 
 def verificar(zpath: str) -> int:

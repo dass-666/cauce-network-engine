@@ -49,6 +49,8 @@ function Entorno([string]$lab, [string]$resp, [string]$perfil, [bool]$aislado, [
     # Variables SOLO para el proceso instalador (no cambian nada del equipo)
     $env:CAUCE_E14_LAB = $lab
     $env:CAUCE_E10_RESPALDOS = $resp
+    # E31: una instalación SIN puesto aislado nunca debe poder tocar lo compartido de E14 (C:\CauceConector): su raíz apunta a una carpeta que no existe
+    if (-not $aislado) { $env:CAUCE_CONECTOR_RAIZ = Join-Path (Split-Path $lab -Parent) 'sin-conector' }
     if ($perfil) { $env:PIP_CACHE_DIR = Join-Path $perfil 'pip'; $env:npm_config_cache = Join-Path $perfil 'npm'; $env:CAUCE_E14_SIN_MIGRAR = '1' }   # cachés propias; USERPROFILE NO se cambia (rompe el python de la Tienda)
     if (-not $aislado -and $perfil) {
         $env:CAUCE_E10_DESPLAZAMIENTO = $desp
@@ -90,7 +92,7 @@ if ($Modo -eq 'nueva') {
     if ($rc -ne 0) { Falla "la instalación terminó con código $rc (lo instalado queda solo dentro de $dest)" $rc }
     # lanzador con el MISMO entorno para usar esta instalación después (iniciar, detener, respaldar, …)
     $cmd = "@echo off`r`nrem Ejecuta e14.py de ESTA instalación con su propio entorno. Ejemplo: ejecutar.cmd iniciar --real`r`nsetlocal`r`n" +
-        "set `"CAUCE_E14_LAB=$lab`"`r`nset `"CAUCE_E10_RESPALDOS=$resp`"`r`nset `"PIP_CACHE_DIR=$perfil\pip`"`r`nset `"npm_config_cache=$perfil\npm`"`r`nset `"CAUCE_E14_SIN_MIGRAR=1`"`r`nset `"CAUCE_E14_SIN_AISLAR=1`"`r`nset `"CAUCE_E10_DESPLAZAMIENTO=$desp`"`r`n" +
+        "set `"CAUCE_E14_LAB=$lab`"`r`nset `"CAUCE_E10_RESPALDOS=$resp`"`r`nset `"PIP_CACHE_DIR=$perfil\pip`"`r`nset `"npm_config_cache=$perfil\npm`"`r`nset `"CAUCE_E14_SIN_MIGRAR=1`"`r`nset `"CAUCE_E14_SIN_AISLAR=1`"`r`nset `"CAUCE_CONECTOR_RAIZ=$dest\sin-conector`"`r`nset `"CAUCE_E10_DESPLAZAMIENTO=$desp`"`r`n" +
         $(if ($inst30 -and $inst30.puerto_citas) { "set `"CAUCE_E14_PUERTO_CITAS=$($inst30.puerto_citas)`"`r`n" } else { '' }) +
         $(if ($inst30 -and $inst30.versiones) { "set `"CAUCE_E10_VERSIONES=$clon2\$($inst30.versiones -replace '/', '\')`"`r`n" } else { '' }) +
         "python `"$clon2\scripts\e14\e14.py`" %*`r`n"

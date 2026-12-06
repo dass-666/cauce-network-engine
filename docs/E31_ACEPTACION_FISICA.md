@@ -1,0 +1,256 @@
+# E31 · Aceptación física de la candidata E30-rc1
+
+**Estado: preparada, NADA ejecutado en la MSI.** Esta guía no declara apta ninguna parte de la candidata. Una prueba solo
+cuenta como aprobada cuando la persona que la hizo guarda su evidencia y escribe «PASA» en la matriz con fecha.
+
+Alcance fijo: no se modifica E14, no se fusiona ningún PR, no se toca Cloudflare, Jarvis, el cortafuegos ni la red, no se
+activan nodos remotos, no se envía nada a portales externos y solo hay datos ficticios y portal propio (127.0.0.1).
+
+## 1. Matriz de aceptación
+
+| Prueba | Qué demuestra | Requiere | Evidencia que se conserva | PASA si… | Estado |
+|---|---|---|---|---|---|
+| **P0** Previas (solo lectura) | Paquete íntegro, disco y puertos libres, E14 no se mueve | nada | salidas de §3 pegadas en `D:\Cauce\evidencias\e31\p0.txt` | SHA-256 igual; ≥ 3 GB libres en D:; los 5 puertos libres; la simulación no crea nada | PENDIENTE |
+| **P1** Instalación paralela | La candidata se instala sola en `D:\Cauce\candidata-e30` con los commits del manifiesto | **autorización de Diego**; internet (GitHub, PyPI, npm, descarga de Chromium) | `estado.json`, salida del instalador, antes/después de E14 | commits = manifiesto; Chromium de Forms comprobado; E14 idéntica antes y después | PENDIENTE |
+| **P2** Jornadas ficticias | La combinación funciona de punta a punta | P1 aprobada | informe de `validar rapido` y de la jornada | 16 PASA, o 15 PASA con 06 PENDIENTE si no hay teléfono (06 es el único paso que puede quedar pendiente) | PENDIENTE |
+| **P3** Fallos y pérdida de red | Un corte deja la operación **incierta**, no la repite | P2; **OK de Diego a la sonda `github.com:443`** del modo real; acción física de Diego | `paradas`, estado de operaciones, captura de «Estado de Cauce» | operación incierta, 0 reenvíos, aviso visible, Windows decide el enlace | PENDIENTE |
+| **P4** Recuperación | Una incierta no se desbloquea sola; el aviso de antigüedad aparece | P3 (usa su incierta) | captura del aviso y de la revisión | aviso a 1 h; nada se cierra solo; solo se cierra tras revisar en Forms | PENDIENTE |
+| **P5** Reinicio de Windows | Parada inesperada registrada con su causa «no demostrada» | **autorización expresa y presencia de Diego** | `paradas` tras el reinicio | `parada_inesperada` con causa no demostrada; nada arranca solo si no se activó | **NO SE PREPARA PARA EJECUTAR** hasta que Diego lo pida |
+| **P6** Suspensión y estabilidad | Los motores sobreviven a suspender y a 8 h | P2 | RAM por hora, latidos, `paradas` | vuelven a responder; Monitor < 150 MB sin crecer | PENDIENTE |
+| **P7** Restaurar y desinstalar | Se vuelve atrás sin tocar E14 | P2 | respaldo, antes/después de E14 | datos vuelven; publicador apagado; E14 idéntica | PENDIENTE |
+
+Orden: P0 → (parar y esperar autorización) → P1 → P2 → P3 → P4 → P6 → P7. P5 va aparte.
+
+## 2. Revisión final de esta preparación (qué se encontró)
+
+| # | Gravedad | Hallazgo | Estado |
+|---|---|---|---|
+| H1 | **Alta** | `desinstalar` de una instalación **paralela** borraba lo compartido con E14: `C:\CauceConector\forms-e14`, `ms-playwright-e14`, `config-e14`, `forms-e14.anterior`, con `--borrar-datos` también los datos del puesto aislado, y el acceso «Cauce E14.lnk» del escritorio. P7 habría dañado E14. | **Corregido** (`e14.py`) y con prueba que falla sin el arreglo |
+| H2 | Media | `e14.py acceso` de la candidata pisaba «Cauce E14.lnk» (mismo nombre). El instalador lo evita con `--sin-acceso`, pero la orden suelta no. | **Corregido** (se niega en instalaciones paralelas) + prueba |
+| H3 | Media | El paquete incluía los documentos de E14 del 02-12 (commits y PR que ya no son los de esta combinación, «orden de fusión» obsoleta). | **Corregido**: el paquete lleva los documentos E30/E31 |
+| H4 | Baja | Defensa en profundidad: la instalación paralela ahora fija `CAUCE_CONECTOR_RAIZ` en una carpeta que no existe (`sin-conector`), de modo que ninguna ruta de código puede alcanzar `C:\CauceConector`. | **Hecho** (en `candidata.ps1` y en `ejecutar.cmd`) |
+| H5 | Informativo | `iniciar --real` hace una sonda TCP a `github.com:443` (medir conectividad). No es un portal de trámites, pero es tráfico real. Sin `--real` todo es simulado. | P2 se hace **simulado**; `--real` solo en P3 y con OK de Diego |
+| H6 | Informativo | La simulación del instalador (`/SIMULAR`) no mira disco ni puertos. | Por eso P0 los comprueba antes (§3) |
+| H7 | **Límite de esta revisión** | `candidata.ps1` con +600 **no pudo ejecutarse ni analizarse sintácticamente** desde aquí: no hay PowerShell en el entorno y no se pudo obtener uno. Solo hubo lectura del código. | Riesgo residual R1: `/SIMULAR` es la primera prueba y no cambia nada |
+
+Cambios de H1–H4 en Network Engine, rama `claude/e30-bloqueos` (PR #30). **El paquete nuevo sustituye al de `c1a57a2`:
+no uses `c1a57a2`**, que contiene H1.
+
+Dependencias y Chromium (revisado en el código, no es hallazgo): Monitor usa Playwright 1.63.0 (Chromium 1243, carpeta
+`.browsers` de su instalación) y Forms usa 1.65.3 (Chromium 1255, `datos\ms-playwright`). Cada una vive dentro de la
+carpeta de la candidata. Forms no funciona con 1.63.0 (se bloquea).. Por eso hay dos descargas de Chromium.
+
+## 3. Instrucciones exactas para Windows
+
+Todo en una ventana de PowerShell normal (no administrador). Cada bloque solo lee, salvo el que dice lo contrario. No
+las he ejecutado en Windows: si algún comando falla, **para y manda la salida**; no improvises.
+
+### P0 · Antes de instalar
+
+Carpeta de evidencia (crea una carpeta nueva y vacía):
+
+```
+New-Item -ItemType Directory D:\Cauce\evidencias\e31 -Force | Out-Null
+Start-Transcript D:\Cauce\evidencias\e31\p0.txt
+```
+
+**0.1 Integridad del paquete.** Copia el `.zip` y el `.sha256` a `D:\Cauce\paquetes\` y ejecuta (cambia `<zip>` por el
+nombre del archivo):
+
+```
+$z = "D:\Cauce\paquetes\<zip>"
+(Get-FileHash $z -Algorithm SHA256).Hash.ToLower()
+(Get-Content "$z.sha256").Split()[0]
+```
+
+Las dos líneas deben ser idénticas. Si no, no sigas.
+
+**0.2 Disco** (el instalador exige al menos 3 GB libres):
+
+```
+[math]::Round((Get-PSDrive D).Free / 1GB, 1)
+Test-Path D:\Cauce\candidata-e30      # debe dar False (o existir y estar vacía)
+```
+
+**0.3 Puertos** (los cinco de la candidata deben salir «libre»):
+
+```
+8700,9465,9480,9470,9475 | ForEach-Object {
+  $c = Get-NetTCPConnection -State Listen -LocalPort $_ -ErrorAction SilentlyContinue
+  "{0}: {1}" -f $_, $(if ($c) { "OCUPADO por PID " + (($c.OwningProcess | Select-Object -Unique) -join ',') } else { 'libre' })
+}
+```
+
+Si hay uno ocupado, no instales: dime qué proceso es (`Get-Process -Id <PID>`).
+
+**0.4 Python, git y Node** (solo versiones):
+
+```
+python --version ; git --version ; node --version ; npm --version
+```
+
+Se necesita Python 3.10 o superior, git, Node.js y npm.
+
+**0.5 Foto de E14 antes** (para comparar después; no la modifica):
+
+```
+$e14 = "$env:USERPROFILE\cauce-lab-e14"
+"E14 carpeta existe: " + (Test-Path $e14)
+"acceso del escritorio: " + (Test-Path "$env:USERPROFILE\Desktop\Cauce E14.lnk")
+"forms-e14: " + (Get-ChildItem C:\CauceConector\forms-e14 -Recurse -File -ErrorAction SilentlyContinue | Measure-Object).Count + " archivos"
+git -C "$e14\network-engine" rev-parse HEAD 2>$null
+8600,9365,9380,9370,8200,9399 | ForEach-Object { "{0}: {1}" -f $_, [bool](Get-NetTCPConnection -State Listen -LocalPort $_ -ErrorAction SilentlyContinue) }
+```
+
+Anota si E14 está en marcha o detenida y **déjala como está**.
+
+**0.6 Extraer el paquete y simular.** Crea una carpeta nueva y vacía, extrae ahí y simula (no instala nada):
+
+```
+Expand-Archive $z -DestinationPath D:\Cauce\paquetes\e31-paquete
+D:\Cauce\paquetes\e31-paquete\INSTALAR_CANDIDATA.cmd D:\Cauce\candidata-e30 /SIMULAR
+Test-Path D:\Cauce\candidata-e30      # debe seguir en False
+Stop-Transcript
+```
+
+Debe imprimir «INSTALACIÓN NUEVA de la candidata …», las rutas dentro de `D:\Cauce\candidata-e30`, la lista de lo que se
+omite a propósito y «SIMULACIÓN: no se ha creado ni instalado nada». **Para aquí y manda `p0.txt` a Diego.** No
+continúes sin su autorización escrita.
+
+### P1 · Instalación (solo con autorización)
+
+```
+Start-Transcript D:\Cauce\evidencias\e31\p1.txt
+D:\Cauce\paquetes\e31-paquete\INSTALAR_CANDIDATA.cmd D:\Cauce\candidata-e30
+```
+
+Descarga de internet (GitHub, PyPI, npm y la descarga de Chromium); tarda varios minutos. Después:
+
+```
+Get-Content D:\Cauce\candidata-e30\cauce-lab-e14\estado.json | Select-String -Pattern 'commits|navegador_forms|requisitos'
+D:\Cauce\candidata-e30\ejecutar.cmd situacion
+```
+
+Aprobado si los commits del `estado.json` coinciden con el manifiesto del paquete, `navegador_forms` dice comprobado con
+versión, y repites la **foto de E14 (0.5)** con el mismo resultado. **No ejecutes `ejecutar.cmd acceso` ni `panel`**: la
+candidata no debe crear accesos directos.
+
+Prueba de «sin Chromium» (opcional, en otra carpeta que se borra después): en una ventana nueva,
+`$env:PLAYWRIGHT_DOWNLOAD_HOST = "http://127.0.0.1:9"` y luego `INSTALAR_CANDIDATA.cmd D:\Cauce\p1-sin-chromium`. Debe
+**fallar** sin dejar nada instalado fuera de esa carpeta. (Cambia solo esa ventana, no el equipo. Si prefieres no
+hacerla, queda cubierta por la prueba automática T2.)
+
+### P2 · Jornadas ficticias (simulado, sin `--real`)
+
+```
+D:\Cauce\candidata-e30\ejecutar.cmd iniciar
+D:\Cauce\candidata-e30\ejecutar.cmd situacion
+D:\Cauce\candidata-e30\ejecutar.cmd validar rapido --no-interactivo
+```
+
+Esperado: Monitor en `http://127.0.0.1:8700`, portal propio en 9470; `publicador_nodos.efectivo = false`; la validación da
+16 PASA o, sin teléfono, 15 PASA y 06 PENDIENTE. No hay conexión a ningún portal externo.
+
+### P3 · Fallos y pérdida de red (con OK de Diego)
+
+Reinicia con medición real: `ejecutar.cmd detener` y `ejecutar.cmd iniciar --real` (hace una sonda a `github.com:443`).
+1. Con una operación de prueba en curso contra el **portal propio**, termina `python.exe` de Forms desde el
+   Administrador de tareas. Después `ejecutar.cmd paradas`: debe registrar `proceso_terminado` con su código y sin
+   inventar la causa.
+2. Con otra operación en curso, **Diego** apaga el Wi‑Fi con el interruptor físico o desenchufa el cable (no cambies
+   ajustes de red, adaptadores ni cortafuegos). La operación debe quedar **incierta** y **no repetirse** al volver la red.
+
+### P4 · Recuperación de operaciones inciertas
+
+Con la incierta de P3: `ejecutar.cmd detener`; en la misma ventana `set MONITOREO_INCIERTA_ANTIGUA_H=1` y
+`ejecutar.cmd iniciar`. En «Estado de Cauce» el aviso grave de antigüedad debe aparecer pasada 1 hora. Nada se
+desbloquea solo; solo se cierra revisando en Forms y después en Network Engine. Captura de pantalla de cada paso.
+
+### P5 · Reinicio de Windows
+
+**No se prepara para ejecutar.** Solo con autorización expresa y con Diego presente: ver `E30_PRUEBAS_FISICAS_P0_P7.md`
+(P5). Sin tarea programada salvo que Diego la autorice por separado.
+
+### P6 · Suspensión y estabilidad
+
+Suspende el equipo 10 minutos con la candidata en marcha y reanuda: `situacion` debe mostrar los tres motores
+respondiendo y `paradas` el hueco anotado. Después déjala 8 h y anota cada hora la RAM de Monitor:
+`Get-Process python | Sort-Object WS -Descending | Select-Object -First 5 Id, @{n='MB';e={[int]($_.WS/1MB)}}`.
+
+### P7 · Restaurar y desinstalar
+
+```
+D:\Cauce\candidata-e30\ejecutar.cmd detener
+D:\Cauce\candidata-e30\ejecutar.cmd respaldar
+D:\Cauce\candidata-e30\ejecutar.cmd restaurar <el .zip del respaldo>
+D:\Cauce\candidata-e30\ejecutar.cmd situacion          # publicador_nodos.efectivo debe seguir en false
+D:\Cauce\candidata-e30\ejecutar.cmd detener
+D:\Cauce\candidata-e30\ejecutar.cmd desinstalar
+```
+
+`desinstalar` quita los **programas** y conserva datos y respaldos. Para quitar la candidata entera se borra a mano
+**solo** `D:\Cauce\candidata-e30` (comprueba la ruta antes). Después repite la **foto de E14 (0.5)**: tiene que ser
+idéntica. (Con el arreglo H1, `desinstalar` ya no toca `C:\CauceConector` ni el acceso de E14.)
+
+## 4. Riesgos residuales
+
+| # | Riesgo | Mitigación |
+|---|---|---|
+| R1 | `candidata.ps1` con +600 nunca corrió en Windows; un error de sintaxis o de rutas es posible. | `/SIMULAR` primero; el instalador solo escribe dentro de la carpeta nueva y se niega si ya tiene algo |
+| R2 | Sin puesto aislado de Forms: la candidata usa las reglas de cortafuegos de E14 (9370/9380/9399); no hay aislamiento propio. | Solo datos ficticios y portal propio; crear reglas exige administrador y autorización |
+| R3 | `huella.key` de Forms no está cifrada con DPAPI. | Solo datos ficticios; el perfil operativo comprueba su integridad |
+| R4 | Dos Chromium distintos (1243 y 1255) por incompatibilidad de Forms con 1.63.0. | Declarado en el manifiesto; unificar es un cambio aparte en Monitor |
+| R5 | Intermitente de CI: el paso 05 («Interfaces físicas») agotó 20 s una vez en el corredor de Windows (PowerShell frío). | Ver §5; en producción el motor registra el error y conserva el inventario |
+| R6 | Perfil operativo y Estado de Cauce en producción sin pruebas físicas ni revisión de seguridad. | Apagado por defecto; ver §6 |
+| R7 | El modo real mide contra `github.com:443`. | Solo en P3 y con OK de Diego |
+
+## 5. Intermitentes de CI investigados
+
+- **Paso 05 (adaptadores).** `Get-NetAdapter` se ejecuta en PowerShell con un tope de 20 s (`cauce/discovery/windows.py`,
+  `WindowsDiscovery(timeout=20.0)`). En el commit `c1a57a2` el corredor de Windows lo superó una vez (los pasos 02–04, que
+  corren antes, tardaron 14 s: arranque en frío) y pasó al reintentar; en los otros intentos tardó 3,5 s. Causa de fondo **no
+  demostrada** (arranque en frío de PowerShell/CIM del corredor). Impacto: en el motor un fallo de detección se
+  registra y se conserva el inventario anterior (`engine.refresh`); lo que falla es solo esa comprobación. No se
+  cambia el tope sin evidencia en la MSI: si P2 da la misma excepción, se sube el tope a 60 s y se reintenta una vez.
+- **PostgreSQL experimental de Monitor** («Windows · PostgreSQL preinstalado»). No es un fallo: tarda unos 28 minutos y su
+  límite es 30, así que a veces la plataforma lo corta. Pasó al relanzarlo (28 min). Es `continue-on-error`. Propuesta:
+  subir su límite a 45 minutos (cambio de una línea en `.github/workflows/ci.yml` de Monitor, sin tocar pruebas).
+  No se ha hecho: es otro PR.
+
+## 6. D-5 · Estado de Cauce informativo y de solo lectura
+
+Hoy, `Estado de Cauce` está montado siempre, pero `GET /api/cauce/resumen` responde `{"laboratorio": false}` en
+producción. El autorrelleno **no** se monta en producción (`SOLO_LABORATORIO`) y se mantiene así (prueba nueva).
+
+Propuesta (Monitor, rama `claude/e31-estado-cauce-solo-lectura`, PR borrador aparte; **no cambia la candidata**):
+`GET /api/cauce/estado`.
+- Solo administrador; solo lectura (POST/PUT/PATCH/DELETE → 405).
+- Apagado por defecto en producción (404) y solo con `MONITOREO_ESTADO_CAUCE_PRODUCCION=1`.
+- Sin dirección del puesto Forms, perfiles, identificadores de operaciones, cuenta/usuario/puertos/dominios del
+  aislamiento, sin nodos remotos.
+- Contenido: versión de Monitor, estado de red según NE, expedientes por estado, recuperación, operaciones de Forms por
+  revisar, vigencia de la firma del aislamiento y la lista «necesita a una persona».
+
+**Pendiente antes de activarlo** (revisión de seguridad, por quien decida Diego):
+1. Confirmar que ningún campo permite deducir datos personales (hoy solo cuentas y estados).
+2. Decidir si el puesto Forms (llamada local `GET /api/operaciones`) debe consultarse desde producción o si basta el
+   contador del propio Monitor.
+3. Falta la interfaz (hoy solo la API): `cauce.js` sigue leyendo `/api/cauce/resumen`.
+4. Pruebas físicas del perfil operativo.
+
+## 7. Criterios para autorizar la fusión
+
+Se puede pedir a Diego que autorice fusionar **cuando se cumpla todo esto** (y no antes):
+
+1. **P0, P1, P2, P3, P4, P6 y P7 en PASA**, con evidencia guardada, sobre el paquete que se va a fusionar (mismo commit).
+2. E14 idéntica antes y después de cada prueba (foto 0.5).
+3. CI verde en los tres PR con el commit final (se permite un reintento de un trabajo de Windows solo si falló por
+   tiempo y está registrado; el experimental de PostgreSQL no cuenta).
+4. Ningún hallazgo de gravedad alta sin corregir (H1 está corregido).
+5. Decisión de Diego sobre D-5 y sobre el perfil operativo, y revisión de seguridad hecha si se activa Estado de Cauce.
+6. Fusión con commit de fusión (sin squash), en este orden: Network Engine, Forms y Monitor; el manifiesto se actualiza
+   si cambia algún commit y se regenera y verifica el paquete.
+7. P5 aparte: no bloquea la fusión, pero **sí bloquea declarar** que la candidata arranca bien tras reiniciar.
+
+**Esto no declara aptitud para producción.** Para producción faltan además la base legal de los datos reales, la
+autorización de los proveedores de cada portal, DPAPI verificado en Windows y la decisión D-5.
