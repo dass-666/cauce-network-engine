@@ -87,7 +87,9 @@ class CapacidadRealTest(unittest.TestCase):
         self.assertEqual(CP.capacidad(libre)[0], "libre")
 
     def test_denegado_se_distingue_de_ocupado(self):
-        for codigo, esperado in ((10013, "denegado"), (13, "denegado"), (10048, "ocupado"), (98, "ocupado")):
+        import errno
+        for codigo, esperado in ((10013, "denegado"), (errno.EACCES, "denegado"), (10048, "ocupado"),
+                                 (errno.EADDRINUSE, "ocupado")):      # errno.EADDRINUSE vale 10048 en Windows y 98 en Linux
             e = OSError(codigo, "x")
             with mock.patch("socket.socket") as S:
                 S.return_value.bind.side_effect = e
