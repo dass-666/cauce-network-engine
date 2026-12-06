@@ -59,7 +59,8 @@ class Mundo:
                   "forms": {"repo": "x/f", "commit": self.forms_c, "version": "0.1.0"},
                   "coordinador_nodos": {"repo": "x/ne", "commit": self.ne_base, "version": "0.9.0"},
                   "puertos": {"monitor": 1, "forms": 2, "network_engine": 3, "servidor_laboratorio": 4},
-                  "chromium": {"playwright": "1.63.0", "revision": "1243"}}
+                  "chromium": {"monitor": {"playwright": "1.63.0", "revision": "1243"},
+                               "forms": {"playwright": "1.65.3", "revision": "1255"}}}
 
     def escribir_forms(self, pin_commit: str, sha: str) -> None:
         pin = f"commit: {pin_commit}\nsha256 cauce/client.py: {sha}\n"
@@ -69,7 +70,7 @@ class Mundo:
             self.forms_c = _git(self.forms, "rev-parse", "HEAD")
         else:
             self.forms_c = _repo(self.forms, {"pyproject.toml": 'version = "0.1.0"\n',
-                                              "requirements.lock": "playwright==1.63.0\n",
+                                              "requirements.lock": "playwright==1.65.3\n",
                                               "cauce_form_connector/red/PIN.txt": pin})
         if hasattr(self, "m"):
             self.m["forms"]["commit"] = self.forms_c
@@ -151,10 +152,15 @@ class CombinacionTest(unittest.TestCase):
 
     def test_version_y_playwright_distintos_fallan(self):
         self.w.m["monitor"]["version"] = "1.0.0"
-        self.w.m["chromium"]["playwright"] = "1.65.3"
+        self.w.m["chromium"]["forms"]["playwright"] = "1.63.0"
         f = _fallos(self.w.verificar())
         self.assertIn("versión de monitor", f)
-        self.assertIn("Playwright/Chromium", f)
+        self.assertIn("Playwright/Chromium de forms", f)
+        self.assertNotIn("Playwright/Chromium de monitor", f)
+
+    def test_monitor_con_otro_playwright_que_el_declarado_falla(self):
+        self.w.m["chromium"]["monitor"]["playwright"] = "1.65.3"
+        self.assertIn("Playwright/Chromium de monitor", _fallos(self.w.verificar()))
 
     def test_junit_con_una_omitida_no_cuenta_como_compatible(self):
         x = self.tmp / "r.xml"

@@ -13,7 +13,8 @@ La identidad de la versión la lleva **un único archivo**: `scripts/distribucio
 | Monitor | cauce-monitor-engine `claude/project-thread-we4qf7` | ver `monitor.commit` | 2.2.2-dev |
 | Forms | CAUCE-UNIVERSAL-CONEXION `claude/e30-contrato-vigente` | `9eb3ee9` | 0.2.0rc2 |
 | Coordinador de nodos | cauce-network-engine | `703be26` (opcional, apagado por defecto) | — |
-| Chromium | Playwright 1.63.0 (Python de Forms y Node de Monitor) | revisión 1243 | — |
+| Chromium de Monitor | Playwright 1.63.0 (Node) | revisión 1243 | — |
+| Chromium de Forms | Playwright 1.65.3 (Python, `requirements.lock`) | revisión 1255 | — |
 
 **Por qué no se subieron los números de versión.** La versión de Monitor sale de `jarvis/project.yaml` (regla: no
 tocar Jarvis) y NE tiene una prueba que fija `0.2.0.dev0`. Subirlas sin decisión de producto rompería pruebas o
@@ -39,7 +40,7 @@ python scripts/distribucion/puertos.py --ocupacion
 | T2 | El instalador falla si el Chromium de Forms no arranca de verdad (comprobación en contexto); conserva la restauración | NE `scripts/laboratorio_integrado/lab.py` |
 | T3 | CI de la combinación exacta del manifiesto (Linux y Windows): verificar, contratos, instalación y `validar rapido` | NE `.github/workflows/combinacion.yml` |
 | T4 | Contrato Forms↔NE apuntado a NE `e0ddbbb` (PIN, huellas, semántica aditiva; `owner_local_review_pending` intacto) | Forms PR #10 |
-| T5 | `requirements.lock` en Forms (Playwright 1.63.0 = Chromium 1243, igual que Monitor); el instalador prefiere el lock y registra su huella | Forms PR #10, NE `lab.py` |
+| T5 | `requirements.lock` en Forms (Playwright 1.65.3); el instalador prefiere el lock y registra su huella. **Chromium no unificado**: con 1.63.0 (la de Monitor) Forms se bloquea al cerrar WebSockets en modo sin conexión; Forms exige >= 1.65 | Forms PR #10, NE `lab.py` |
 | T6 | Perfil operativo separado (+700, secretos fuera de archivos en claro, Monitor en producción, sin rutas de laboratorio) | NE `scripts/distribucion/perfil_operativo.py`, `docs/E30_PERFIL_OPERATIVO.md` |
 | T7a | Registro de paradas con eventos de Windows en solo lectura; nunca inventa causa | NE `scripts/e14/operacion_e14.py` |
 | T7b | Arranque al iniciar sesión **opcional, apagado**; sin `--crear-tarea-real` solo simula | NE `e14.py arranque` |
@@ -71,6 +72,9 @@ python scripts/distribucion/puertos.py --ocupacion
 - **Arranque al iniciar sesión** (si algún día se activó con permiso): `e14.py arranque desactivar --crear-tarea-real`.
 
 ## 5. Límites conocidos
+
+- Dos revisiones de Chromium (Monitor 1243, Forms 1255): dos descargas. Unificar = subir Monitor a Playwright 1.65.3
+  con su CI completa, en un cambio aparte.
 
 - Monitor en producción no monta autorrelleno/Forms ni «Estado de Cauce» (decisión D-5 pendiente).
 - El aislamiento de Forms depende de reglas de cortafuegos de E14 (9370/9380/9399).

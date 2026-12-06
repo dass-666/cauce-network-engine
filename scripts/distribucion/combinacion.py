@@ -5,7 +5,7 @@ Dos órdenes, ninguna cambia nada del equipo ni de los repositorios:
     python scripts/distribucion/combinacion.py verificar --monitor DIR --forms DIR [--coordinador DIR] [--ne DIR]
         Comprueba, sin ejecutar pruebas: que cada copia está en el commit del manifiesto y sin cambios; que este Network
         Engine contiene la base declarada; que el contrato Forms↔NE (PIN.txt de Forms: commit y huellas) casa con ESTE
-        Network Engine; versiones declaradas; Playwright/Chromium igual en Forms y Monitor; tabla de puertos sin
+        Network Engine; versiones declaradas; Playwright/Chromium de cada motor el declarado; tabla de puertos sin
         coincidencias no declaradas.
 
     python scripts/distribucion/combinacion.py contratos --monitor DIR --forms DIR --py-monitor PY --py-forms PY
@@ -180,14 +180,18 @@ def verificar(m: dict, ne: Path, monitor: Path, forms: Path, coordinador: Path |
             inf.falla(f"versión de {nombre}", f"el código dice {real!r} y el manifiesto {esperada!r}")
         else:
             inf.ok(f"versión de {nombre}", real)
-    # Playwright/Chromium: el mismo en Forms (requirements.lock) y en Monitor (preparar_navegador.py)
-    pw = (m.get("chromium") or {}).get("playwright")
-    pw_forms = _valor(forms / "requirements.lock", r"^playwright==([0-9.]+)")
-    pw_mon = _valor(monitor / "scripts" / "preparar_navegador.py", r'^VERSION = "([0-9.]+)"')
-    if not pw or pw_forms != pw or (pw_mon is not None and pw_mon != pw):
-        inf.falla("Playwright/Chromium", f"manifiesto {pw}, Forms {pw_forms}, Monitor {pw_mon}")
-    else:
-        inf.ok("Playwright/Chromium", f"{pw} en Forms y Monitor (revisión {(m.get('chromium') or {}).get('revision')})")
+    # Playwright/Chromium: cada motor exactamente en la versión que declara el manifiesto. Forms (requirements.lock) y
+    # Monitor (preparar_navegador.py) NO piden hoy la misma revisión: con 1.63.0 Forms se bloquea (ver la nota del
+    # manifiesto). Si algún día se unifican, basta con declarar la misma versión en los dos.
+    ch = m.get("chromium") or {}
+    leidas = {"forms": _valor(forms / "requirements.lock", r"^playwright==([0-9.]+)"),
+              "monitor": _valor(monitor / "scripts" / "preparar_navegador.py", r'^VERSION = "([0-9.]+)"')}
+    for motor, real in leidas.items():
+        decl = (ch.get(motor) or {}).get("playwright")
+        if not decl or real != decl:
+            inf.falla(f"Playwright/Chromium de {motor}", f"manifiesto {decl!r}, {motor} {real!r}")
+        else:
+            inf.ok(f"Playwright/Chromium de {motor}", f"{real} (revisión {(ch.get(motor) or {}).get('revision')})")
     # Puertos
     sys.path.insert(0, str(AQUI))
     import puertos as P

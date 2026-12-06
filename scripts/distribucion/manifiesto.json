@@ -19,7 +19,7 @@
   },
   "forms": {
     "repo": "dass-666/CAUCE-UNIVERSAL-CONEXION",
-    "commit": "9eb3ee9cd7f58c570e39df740e5e05580a5e9afe",
+    "commit": "10ce87af97c5943237a17c4f02d3b189e6a47a02",
     "rama": "claude/e30-contrato-vigente",
     "version": "0.2.0rc2",
     "_nota": "main 7a93cb7 (mismo código que 1306e2a de E14) + E30 T4 (contrato con NE vigente) + T5 (requirements.lock, playwright 1.63.0)."
@@ -40,9 +40,9 @@
     "servidor_laboratorio": 8870
   },
   "chromium": {
-    "playwright": "1.63.0",
-    "revision": "1243",
-    "_nota": "Forms (Python, requirements.lock) y Monitor (Node, scripts/preparar_navegador.py) piden la misma revisión de Chromium."
+    "monitor": {"playwright": "1.63.0", "revision": "1243"},
+    "forms": {"playwright": "1.65.3", "revision": "1255"},
+    "_nota": "No unificado: con Playwright 1.63.0 Forms se bloquea al cerrar un WebSocket desde route_web_socket (modo sin conexión; test_security se cuelga). Forms exige >= 1.65. Unificar = subir Monitor a 1.65.3 con su CI completa (cambio aparte)."
   },
   "perfiles": {
     "candidata_paralela": {
