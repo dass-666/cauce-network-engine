@@ -308,8 +308,12 @@ def etiqueta_unica(prefijo: str) -> str:
     return f"{prefijo}-{b36}"
 
 
+HEREDADAS = ("MONITOREO_INCIERTA_ANTIGUA_H",)  # umbral de aviso; único ajuste que se deja pasar
+
+
 def entorno_limpio(extra: dict[str, str]) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("MONITOREO_", "CAUCE_", "PLAYWRIGHT_"))}
+    env = {k: v for k, v in os.environ.items()
+           if k.upper() in HEREDADAS or not k.upper().startswith(("MONITOREO_", "CAUCE_", "PLAYWRIGHT_"))}
     env.update(extra)
     env["PYTHONIOENCODING"] = "utf-8"
     return env

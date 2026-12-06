@@ -14,7 +14,7 @@ activan nodos remotos, no se envía nada a portales externos y solo hay datos fi
 | **P1** Instalación paralela | La candidata se instala sola en `D:\Cauce\candidata-e30` con los commits del manifiesto | **autorización de Diego**; internet (GitHub, PyPI, npm, descarga de Chromium) | `estado.json`, salida del instalador, antes/después de E14 | commits = manifiesto; Chromium de Forms comprobado; E14 idéntica antes y después | PENDIENTE |
 | **P2** Jornadas ficticias | La combinación funciona de punta a punta | P1 aprobada | informe de `validar rapido` y de la jornada | 16 PASA, o 15 PASA con 06 PENDIENTE si no hay teléfono (06 es el único paso que puede quedar pendiente) | PENDIENTE |
 | **P3** Fallos y pérdida de red | Un corte deja la operación **incierta**, no la repite | P2; **OK de Diego a la sonda `github.com:443`** del modo real; acción física de Diego | `paradas`, estado de operaciones, captura de «Estado de Cauce» | operación incierta, 0 reenvíos, aviso visible, Windows decide el enlace | PENDIENTE |
-| **P4** Recuperación | Una incierta no se desbloquea sola; el aviso de antigüedad aparece | P3 (usa su incierta) | captura del aviso y de la revisión | aviso a 1 h; nada se cierra solo; solo se cierra tras revisar en Forms | PENDIENTE |
+| **P4** Recuperación | Una incierta no se desbloquea sola; el aviso de antigüedad aparece | P3 (usa su incierta) | captura del aviso y de la revisión | aviso (24 h, o 1 h con la opción B); nada se cierra solo; solo se cierra tras revisar en Forms | PENDIENTE |
 | **P5** Reinicio de Windows | Parada inesperada registrada con su causa «no demostrada» | **autorización expresa y presencia de Diego** | `paradas` tras el reinicio | `parada_inesperada` con causa no demostrada; nada arranca solo si no se activó | **NO SE PREPARA PARA EJECUTAR** hasta que Diego lo pida |
 | **P6** Suspensión y estabilidad | Los motores sobreviven a suspender y a 8 h | P2 | RAM por hora, latidos, `paradas` | vuelven a responder; Monitor < 150 MB sin crecer | PENDIENTE |
 | **P7** Restaurar y desinstalar | Se vuelve atrás sin tocar E14 | P2 | respaldo, antes/después de E14 | datos vuelven; publicador apagado; E14 idéntica | PENDIENTE |
@@ -153,18 +153,53 @@ Esperado: Monitor en `http://127.0.0.1:8700`, portal propio en 9470; `publicador
 
 ### P3 · Fallos y pérdida de red (con OK de Diego)
 
-Reinicia con medición real: `ejecutar.cmd detener` y `ejecutar.cmd iniciar --real` (hace una sonda a `github.com:443`).
-1. Con una operación de prueba en curso contra el **portal propio**, termina `python.exe` de Forms desde el
-   Administrador de tareas. Después `ejecutar.cmd paradas`: debe registrar `proceso_terminado` con su código y sin
-   inventar la causa.
-2. Con otra operación en curso, **Diego** apaga el Wi‑Fi con el interruptor físico o desenchufa el cable (no cambies
-   ajustes de red, adaptadores ni cortafuegos). La operación debe quedar **incierta** y **no repetirse** al volver la red.
+**Corrección (hallazgo de la revisión de P0):** el portal de pruebas vive en `127.0.0.1`. Apagar el Wi‑Fi **no** lo
+afecta, y Forms no exige conectividad para enviar a un portal de esta máquina (`envio.py:66`). Por eso apagar el Wi‑Fi
+**no puede** dejar incierta una operación contra el portal propio. La regla «sin envío sin conectividad verificada» solo
+aplica a portales externos, y eso **no se puede comprobar físicamente** sin enviar a un portal externo (prohibido).
+P3 se divide en dos:
+
+**P3a · Incertidumbre por fallo del portal (inyector del laboratorio, sin tocar la red).** Con una operación de prueba
+en curso contra el portal propio (`http://127.0.0.1:9470`), en PowerShell:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:9470/_lab/fallo -ContentType 'application/json' -Body '{"tipo":"cortar_despues"}'
+# ... lanzar la operación; debe quedar INCIERTA y no repetirse ...
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:9470/_lab/limpiar_fallos
+```
+
+(Tipos disponibles: `cortar_despues`, `acuse_lento`, `lento`. El cuerpo exacto se confirma contra
+`scripts/e11/recorrido_demo_e11.py` antes de ejecutar; estos comandos **no se han probado en Windows**.)
+Además, con otra operación, termina `python.exe` de Forms desde el Administrador de tareas y revisa
+`ejecutar.cmd paradas`: debe registrar `proceso_terminado` con su código y sin inventar la causa.
+PASA si: operación incierta, 0 reenvíos, aviso visible.
+
+**P3b · Corte real de red (solo observación).** Reinicia con `ejecutar.cmd detener` y `ejecutar.cmd iniciar --real`
+(sonda a `github.com:443`; requiere OK de Diego). **Diego** apaga el Wi‑Fi con el interruptor físico o desenchufa el
+cable (sin cambiar ajustes de red, adaptadores ni cortafuegos). Se observa **solo** cómo NE y Monitor reportan el
+enlace caído y su recuperación; el portal local sigue funcionando y eso es lo esperado. No se afirma nada sobre portales
+externos.
 
 ### P4 · Recuperación de operaciones inciertas
 
-Con la incierta de P3: `ejecutar.cmd detener`; en la misma ventana `set MONITOREO_INCIERTA_ANTIGUA_H=1` y
-`ejecutar.cmd iniciar`. En «Estado de Cauce» el aviso grave de antigüedad debe aparecer pasada 1 hora. Nada se
-desbloquea solo; solo se cierra revisando en Forms y después en Network Engine. Captura de pantalla de cada paso.
+Con la incierta de P3a. **Hallazgo:** `lab.py entorno_limpio` elimina todas las variables `MONITOREO_*`, `CAUCE_*` y
+`PLAYWRIGHT_*` antes de lanzar los motores, así que fijar `MONITOREO_INCIERTA_ANTIGUA_H` en la ventana **no llegaba a
+Monitor** (el umbral real era 24 h por defecto). Dos opciones:
+
+- **Opción A (sin cambiar código):** esperar 24 h con la incierta sin tocar y comprobar el aviso.
+- **Opción B (rama `claude/e31-docs-p3-p6`, **fuera del paquete ec8797a**; exige un paquete nuevo):** `entorno_limpio`
+  deja pasar solo `MONITOREO_INCIERTA_ANTIGUA_H`. Entonces, en PowerShell (no uses `set`, que es de `cmd`):
+
+```powershell
+ejecutar.cmd detener
+$env:MONITOREO_INCIERTA_ANTIGUA_H = "1"
+ejecutar.cmd iniciar
+# al terminar:
+Remove-Item Env:MONITOREO_INCIERTA_ANTIGUA_H
+```
+
+El aviso grave de antigüedad debe aparecer pasada 1 hora en «Estado de Cauce». Nada se desbloquea solo; solo se cierra
+revisando en Forms y después en Network Engine. Captura de pantalla de cada paso.
 
 ### P5 · Reinicio de Windows
 
@@ -174,8 +209,26 @@ desbloquea solo; solo se cierra revisando en Forms y después en Network Engine.
 ### P6 · Suspensión y estabilidad
 
 Suspende el equipo 10 minutos con la candidata en marcha y reanuda: `situacion` debe mostrar los tres motores
-respondiendo y `paradas` el hueco anotado. Después déjala 8 h y anota cada hora la RAM de Monitor:
-`Get-Process python | Sort-Object WS -Descending | Select-Object -First 5 Id, @{n='MB';e={[int]($_.WS/1MB)}}`.
+respondiendo y `paradas` el hueco anotado.
+
+Para las 8 h **no midas «python» en general** (hay procesos de otros proyectos). Identifica el PID exacto de Monitor
+por su puerto (8700 en la candidata) y comprueba que su línea de comandos pertenece a `candidata-e30`:
+
+```powershell
+$pid8700 = (Get-NetTCPConnection -LocalPort 8700 -State Listen).OwningProcess
+(Get-CimInstance Win32_Process -Filter "ProcessId=$pid8700").CommandLine   # debe contener candidata-e30
+# muestreo cada 10 min durante 8 h
+New-Item -ItemType Directory -Force D:\Cauce\evidencias\e31 | Out-Null
+1..48 | ForEach-Object {
+  $p = Get-Process -Id $pid8700 -ErrorAction SilentlyContinue
+  "{0},{1},{2}" -f (Get-Date -Format s), $pid8700, $(if($p){[int]($p.WS/1MB)}else{'MUERTO'}) |
+    Add-Content D:\Cauce\evidencias\e31\p6_ram.csv
+  Start-Sleep 600
+}
+```
+
+Si la línea de comandos **no** contiene `candidata-e30`, detente: es otro proceso. Estos comandos no se han probado en
+Windows. PASA si Monitor responde tras suspender y su RAM < 150 MB sin crecer de forma sostenida.
 
 ### P7 · Restaurar y desinstalar
 
