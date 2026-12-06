@@ -26,6 +26,32 @@ from cauce.continuidad import RUTA_SALUD, SECRETO_SALUD, _salida, firma_salud  #
 from cauce.secrets_store import read_secret, write_secret  # noqa: E402
 
 
+USER_AGENT = "CauceSaludCheck/1.0 (laboratorio propio; solo lectura)"
+
+
+def construir_peticion(url: str, secreto: str, ahora: int | None = None) -> urllib.request.Request:
+    """E28: cliente identificable. Cloudflare rechaza con 403 (error 1010) la firma de navegador por defecto de
+    ``Python-urllib``; un User-Agent propio y descriptivo no intenta pasar por un navegador ni elude nada."""
+    return urllib.request.Request(url, headers={"Authorization": firma_salud(secreto, "GET", int(ahora or time.time())),
+                                                "User-Agent": USER_AGENT, "Accept": "application/json"})
+
+
+def consultar(url: str, secreto: str, timeout: float = 10.0) -> tuple[int, dict, str | None, str | None]:
+    """Una consulta firmada. Devuelve (estado HTTP, JSON, IP vista, error). No sigue redirecciones ni reintenta."""
+    try:
+        with urllib.request.urlopen(construir_peticion(url, secreto), timeout=timeout) as r:
+            st, body, ip = r.status, r.read(), r.headers.get("X-Cauce-Observed-Ip")
+    except urllib.error.HTTPError as e:
+        st, body, ip = e.code, b"", None
+    except OSError as e:
+        return 0, {}, None, type(e).__name__
+    try:
+        d = json.loads(body or b"{}")
+    except ValueError:
+        d = {}
+    return st, d if isinstance(d, dict) else {}, ip, None
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data-dir", required=True)
@@ -60,19 +86,10 @@ def main(argv=None) -> int:
             not a.comprobar.rstrip("/").endswith(RUTA_SALUD):
         print(f"La dirección debe ser https://…{RUTA_SALUD}, sin parámetros ni credenciales.", file=sys.stderr)
         return 2
-    req = urllib.request.Request(a.comprobar, headers={"Authorization": firma_salud(sec, "GET", int(time.time()))})
-    try:
-        with urllib.request.urlopen(req, timeout=10) as r:
-            st, body, ip = r.status, r.read(), r.headers.get("X-Cauce-Observed-Ip")
-    except urllib.error.HTTPError as e:
-        st, body, ip = e.code, b"", None
-    except OSError as e:
-        print(json.dumps({"ok": False, "error": type(e).__name__}))
+    st, d, ip, err = consultar(a.comprobar, sec)
+    if err:
+        print(json.dumps({"ok": False, "error": err}))
         return 1
-    try:
-        d = json.loads(body or b"{}")
-    except ValueError:
-        d = {}
     res = {"http": st, "servicio_de_salud": d.get("schema") == "cauce.salud/1" and d.get("ok") is True,
            "salida_vista": _salida(ip)}
     print(json.dumps(res, ensure_ascii=False))
