@@ -199,6 +199,9 @@ def _junit(ruta: Path) -> dict:
 
 def contratos(ne: Path, monitor: Path, forms: Path, py_monitor: str, py_forms: str, salida: Path) -> Informe:
     inf = Informe()
+    # pytest corre DENTRO de cada repositorio (cwd): una ruta relativa (p. ej. «--salida resultados» en la CI) dejaría el
+    # XML en otra carpeta y el resultado parecería «sin pruebas». Todo se resuelve a absoluto antes de lanzar nada.
+    ne, monitor, forms, salida = (Path(x).resolve() for x in (ne, monitor, forms, salida))
     salida.mkdir(parents=True, exist_ok=True)
     limpio = {k: v for k, v in os.environ.items() if not k.startswith(("CAUCE_", "MONITOREO_", "NETWORK_ENGINE_"))}
     corridas = (

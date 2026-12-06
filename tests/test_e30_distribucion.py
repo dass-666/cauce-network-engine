@@ -165,6 +165,25 @@ class CombinacionTest(unittest.TestCase):
         self.assertEqual((t["tests"], t["skipped"]), (2, 1))
         self.assertIn("sin NE", t["omitidas"][0])
 
+    def test_contratos_con_salida_relativa_encuentra_los_resultados(self):
+        # En la CI se pasa «--salida resultados» (relativa) y pytest corre con cwd en cada repositorio: el XML debe
+        # quedar donde se busca. Un «pytest.py» falso en cada repositorio sustituye al real (python -m busca primero en cwd).
+        falso = ("import sys\nx = [a.split('=', 1)[1] for a in sys.argv if a.startswith('--junitxml=')][0]\n"
+                 "open(x, 'w').write('<testsuite tests=\"1\" failures=\"0\" errors=\"0\" skipped=\"0\">"
+                 "<testcase classname=\"a\" name=\"b\"/></testsuite>')\n")
+        base = self.tmp / "rel"
+        for n in ("ne", "monitor", "forms"):
+            (base / n).mkdir(parents=True)
+            (base / n / "pytest.py").write_text(falso, "utf-8")
+        antes = os.getcwd()
+        os.chdir(base)
+        try:
+            inf = C.contratos(Path("ne"), Path("monitor"), Path("forms"), sys.executable, sys.executable, Path("resultados"))
+        finally:
+            os.chdir(antes)
+        self.assertEqual(_fallos(inf), {}, "con --salida relativa los contratos no encontraron su XML")
+        self.assertTrue((base / "resultados" / "contratos_monitor.xml").exists())
+
 
 class PuertosTest(unittest.TestCase):
     def test_desplazamientos_declarados_iguales_que_en_el_codigo(self):
