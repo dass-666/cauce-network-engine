@@ -39,6 +39,17 @@ CONTRATOS = {
     "forms": ["tests/test_red_ne_rc3.py", "tests/test_red_ne_e10.py", "tests/test_red_cliente_pin.py",
               "tests/test_compat_monitor.py", "tests/test_integracion_contrato.py"],
 }
+# Única omisión aceptada, y solo en su plataforma: la prueba necesita SIGSTOP (no existe en Windows) y se EJECUTA en
+# el trabajo de Linux de la misma CI. Cualquier otra omisión sigue contando como FALLA. No es una exclusión del contrato.
+OMISIONES_DE_PLATAFORMA = {
+    "tests.test_red_ne_rc3.test_16_motor_lento_o_congelado_no_retiene_la_accion": ("win32", "SIGSTOP no existe en Windows"),
+}
+
+
+def omision_aceptada(omitida: str, plataforma: str | None = None) -> bool:
+    nombre, _, motivo = omitida.partition(": ")
+    regla = OMISIONES_DE_PLATAFORMA.get(nombre)
+    return bool(regla) and (plataforma or sys.platform) == regla[0] and motivo.startswith(regla[1])
 
 
 def leer_manifiesto(ruta: Path = MANIFIESTO) -> dict:
@@ -219,11 +230,17 @@ def contratos(ne: Path, monitor: Path, forms: Path, py_monitor: str, py_forms: s
             inf.falla(f"contratos de {nombre}", f"pytest no produjo resultados (código {r.returncode})")
             continue
         t = _junit(xml)
+        de_plataforma = [o for o in t["omitidas"] if omision_aceptada(o)]
+        no_aceptadas = [o for o in t["omitidas"] if o not in de_plataforma]
         detalle = f"{t['tests']} pruebas, {t['failures']} fallos, {t['errors']} errores, {t['skipped']} omitidas"
-        if t["tests"] == 0 or t["failures"] or t["errors"] or t["skipped"] or r.returncode != 0:
-            inf.falla(f"contratos de {nombre}", detalle + "".join(f"\n      omitida: {o}" for o in t["omitidas"][:10]))
+        if de_plataforma:
+            detalle += f" ({len(de_plataforma)} solo por plataforma, se ejecutan en Linux)"
+        # pytest sale con 0 aunque haya omisiones: el código solo se mira si no hay fallos/errores que ya lo expliquen
+        if t["tests"] == 0 or t["failures"] or t["errors"] or no_aceptadas or t["skipped"] > len(t["omitidas"]) \
+                or r.returncode != 0:
+            inf.falla(f"contratos de {nombre}", detalle + "".join(f"\n      omitida: {o}" for o in no_aceptadas[:10]))
         else:
-            inf.ok(f"contratos de {nombre}", detalle)
+            inf.ok(f"contratos de {nombre}", detalle + "".join(f"\n      omitida por plataforma: {o}" for o in de_plataforma))
     return inf
 
 

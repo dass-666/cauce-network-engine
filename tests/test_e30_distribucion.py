@@ -165,6 +165,13 @@ class CombinacionTest(unittest.TestCase):
         self.assertEqual((t["tests"], t["skipped"]), (2, 1))
         self.assertIn("sin NE", t["omitidas"][0])
 
+    def test_solo_la_omision_de_plataforma_declarada_se_acepta_y_solo_en_su_plataforma(self):
+        sig = "tests.test_red_ne_rc3.test_16_motor_lento_o_congelado_no_retiene_la_accion: SIGSTOP no existe en Windows"
+        self.assertTrue(C.omision_aceptada(sig, "win32"))
+        self.assertFalse(C.omision_aceptada(sig, "linux"), "en Linux esa prueba debe ejecutarse")
+        self.assertFalse(C.omision_aceptada(sig.replace("SIGSTOP no existe en Windows", "sin NE"), "win32"))
+        self.assertFalse(C.omision_aceptada("tests.test_red_ne_rc3.test_otra: SIGSTOP no existe en Windows", "win32"))
+
     def test_contratos_con_salida_relativa_encuentra_los_resultados(self):
         # En la CI se pasa «--salida resultados» (relativa) y pytest corre con cwd en cada repositorio: el XML debe
         # quedar donde se busca. Un «pytest.py» falso en cada repositorio sustituye al real (python -m busca primero en cwd).
