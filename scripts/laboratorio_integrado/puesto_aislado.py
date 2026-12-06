@@ -158,6 +158,15 @@ def preparar_conector(lab, decir=print) -> dict:
                            stdout=subprocess.DEVNULL)
         if r.returncode != 0:
             raise RuntimeError("no se pudo instalar Chromium para la cuenta")
+        # E30 · T2: que arranque con el Python y la carpeta de navegadores de la cuenta. LÍMITE: aquí corre como el
+        # usuario que instala, no como la cuenta restringida (eso exige abrir el puesto por la puerta de seguridad);
+        # el arranque como esa cuenta es la comprobación física P1 del procedimiento E30.
+        verificar = getattr(sys.modules.get(type(lab).__module__), "verificar_chromium", None)
+        if verificar is not None:
+            v = verificar(str(python_conector(lab)), {**env, "PYTHONIOENCODING": "utf-8"})
+            if not v["ok"]:
+                raise RuntimeError(f"Chromium de la cuenta restringida no arranca: {v.get('error')}")
+            decir(f"  Chromium de la cuenta restringida comprobado (versión {v['version']})")
         (destino / "cauce_conector.json").write_text(json.dumps(
             {"forms": (lab.estado.get("commits") or {}).get("forms"), "python": str(py), "preparado": time.strftime("%Y-%m-%dT%H:%M:%S")}), "utf-8")
     except BaseException:

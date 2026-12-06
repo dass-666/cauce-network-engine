@@ -314,6 +314,59 @@ def entorno_limpio(extra: dict[str, str]) -> dict[str, str]:
     return env
 
 
+# E30 · T2: comprobar que Chromium ARRANCA (no basta con que exista un archivo). Se ejecuta con el Python de Forms y
+# el mismo PLAYWRIGHT_BROWSERS_PATH que usará Forms al trabajar; abre una página local sin red y lee su título.
+_SONDA_CHROMIUM = r"""
+import os, sys
+from playwright.sync_api import sync_playwright
+exe = os.environ.get("CAUCE_BROWSER_PATH") or None
+with sync_playwright() as p:
+    b = p.chromium.launch(headless=True, executable_path=exe)
+    try:
+        pg = b.new_page()
+        pg.set_content("<title>cauce-sonda-chromium</title><p>ok</p>")
+        t = pg.title()
+        print("VERSION=" + b.version)
+    finally:
+        b.close()
+sys.exit(0 if t == "cauce-sonda-chromium" else 3)
+"""
+
+
+class FuenteIncompatible(RuntimeError):
+    """E30 · T12: una fuente de instalación (carpeta local o descarga) no corresponde al commit fijado."""
+
+
+# E30 · T12: archivos sin los que un componente está incompleto (una descarga cortada o una carpeta equivocada)
+ESENCIALES = {"monitor": ("requirements.txt", "monitoreo/__init__.py", "monitoreo/version.py", "monitoreo/app.py"),
+              "forms": ("requirements.txt", "cauce_form_connector/__init__.py", "cauce_form_connector/web/app.py")}
+
+
+def _exigir_completo(nombre: str, carpeta: Path) -> None:
+    falta = [f for f in ESENCIALES.get(nombre, ()) if not (carpeta / f).is_file()]
+    if falta:
+        raise FuenteIncompatible(f"{nombre} está incompleto (faltan {', '.join(falta)}): no se instala")
+
+
+class NavegadorNoFunciona(RuntimeError):
+    """Chromium de Forms requerido y ausente o incapaz de arrancar: la instalación NO puede darse por buena."""
+
+
+def verificar_chromium(py: str, env: dict[str, str], limite_s: float = 120.0) -> dict:
+    """Arranca Chromium sin ventana con el Python de Forms y su entorno real. Devuelve {"ok", "version"|"error"}.
+    Nunca toca la red: la página se crea en memoria."""
+    try:
+        r = subprocess.run([py, "-c", _SONDA_CHROMIUM], env=env, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=limite_s)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"[:300]}
+    ver = next((ln.split("=", 1)[1].strip() for ln in r.stdout.splitlines() if ln.startswith("VERSION=")), None)
+    if r.returncode == 0 and ver:
+        return {"ok": True, "version": ver}
+    err = (r.stderr or r.stdout).strip().splitlines()
+    return {"ok": False, "error": (err[-1] if err else f"código {r.returncode}")[:300]}
+
+
 class Lab:
     def __init__(self, d: Path):
         self.d = d
@@ -388,20 +441,35 @@ class Lab:
         if fuente_local:
             src = Path(fuente_local)
             commit = subprocess.run(["git", "-C", str(src), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+            # E30 · T12: una fuente local debe estar EXACTAMENTE en el commit fijado y sin cambios sin confirmar
+            if commit != v["commit"] and os.environ.get("CAUCE_LAB_ACEPTAR_COMMIT_DISTINTO") != "1":
+                raise FuenteIncompatible(f"la fuente local de {nombre} está en {commit[:12] or 'una carpeta sin git'} y la "
+                                         f"combinación fija {v['commit'][:12]}: no se instala")
+            sucio = subprocess.run(["git", "-C", str(src), "status", "--porcelain", "--untracked-files=no"],
+                                   capture_output=True, text=True).stdout.strip()
+            if sucio and os.environ.get("CAUCE_LAB_ACEPTAR_COMMIT_DISTINTO") != "1":
+                raise FuenteIncompatible(f"la fuente local de {nombre} tiene cambios sin confirmar: no se instala")
             shutil.copytree(src, destino, ignore=shutil.ignore_patterns(".git", ".venv", "node_modules", "data", "logs",
                                                                          "__pycache__", "reports", ".browsers"))
+            _exigir_completo(nombre, destino)
             return commit or "copia local"
         url = f"https://codeload.github.com/{v['repo']}/zip/{v['commit']}"
         decir(f"  Descargando {nombre} {v['commit'][:7]} …")
         with urllib.request.urlopen(url, timeout=120) as r:            # repositorio público, commit exacto
             z = zipfile.ZipFile(io.BytesIO(r.read()))
         raiz = z.namelist()[0].split("/")[0]
+        # E30 · T12: codeload nombra la carpeta «<repo>-<commit completo>»; si no casa, no es el commit pedido
+        if not raiz.endswith(v["commit"]):
+            raise FuenteIncompatible(f"la descarga de {nombre} no corresponde al commit fijado {v['commit'][:12]} ({raiz})")
+        if any(n.startswith("/") or ".." in Path(n).parts for n in z.namelist()):
+            raise FuenteIncompatible(f"la descarga de {nombre} trae rutas no admitidas")
         tmp = destino.with_name(destino.name + ".tmp")
         if tmp.exists():
             shutil.rmtree(tmp)
         z.extractall(tmp)
         (tmp / raiz).rename(destino)
         shutil.rmtree(tmp, ignore_errors=True)
+        _exigir_completo(nombre, destino)
         return v["commit"]
 
     def _venv(self, cual: str, requisitos: str) -> None:
@@ -487,15 +555,32 @@ class Lab:
             if not sin_venv:
                 self._venv("forms", "requirements.txt")
                 if navegador_forms:
-                    # Chromium dentro de la carpeta del laboratorio, no en la caché global de Playwright del usuario.
-                    r = subprocess.run([self.py("forms"), "-m", "playwright", "install", "chromium"], check=False,
-                                       env=entorno_limpio({"PLAYWRIGHT_BROWSERS_PATH": str(self.navegadores)}))
-                    self.estado["navegador_forms"] = r.returncode == 0
+                    self.estado["navegador_forms"] = self._navegador_forms()
         self.estado.update({"instalado": ahora(), "commits": commits, "forms": not sin_forms})
         self.estado.pop("instalacion_en_curso", None)
         self.estado.setdefault("monitor_admin", secrets.token_urlsafe(14))      # solo laboratorio, datos ficticios
         self.guardar()
         return self.resultado("instalacion", {"ok": True, "commits": commits})
+
+    def _navegador_forms(self) -> dict:
+        """E30 · T2: instala Chromium para Forms y comprueba que ARRANCA en el contexto en que Forms lo usará. Si no,
+        lanza NavegadorNoFunciona: `instalar` restaura la instalación anterior y devuelve error (antes se anotaba
+        `navegador_forms: false` y la instalación decía PASA)."""
+        env = entorno_limpio({"PLAYWRIGHT_BROWSERS_PATH": str(self.navegadores)})
+        if os.environ.get("CAUCE_LAB_BROWSER_PATH"):           # solo pruebas automáticas: un Chromium ya instalado
+            env["CAUCE_BROWSER_PATH"] = os.environ["CAUCE_LAB_BROWSER_PATH"]
+            decir(f"  Chromium de Forms: se usa el indicado por CAUCE_LAB_BROWSER_PATH (pruebas automáticas)")
+        else:
+            # Chromium dentro de la carpeta del laboratorio, no en la caché global de Playwright del usuario.
+            r = subprocess.run([self.py("forms"), "-m", "playwright", "install", "chromium"], check=False, env=env)
+            if r.returncode != 0:
+                raise NavegadorNoFunciona(f"Forms quedó sin navegador: «playwright install chromium» terminó con código "
+                                          f"{r.returncode} (¿sin conexión o descarga bloqueada?)")
+        v = verificar_chromium(self.py("forms"), env)
+        if not v["ok"]:
+            raise NavegadorNoFunciona(f"Forms quedó sin navegador: Chromium no arranca ({v.get('error')})")
+        decir(f"  Chromium de Forms comprobado: arranca y abre una página (versión {v['version']})")
+        return {"ok": True, "version": v["version"], "comprobado": ahora()}
 
     def desactualizado(self) -> list[str]:
         """Motivos por los que la copia instalada no corresponde a este paquete (vacío = al día). Sin estado.json:
