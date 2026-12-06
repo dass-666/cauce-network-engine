@@ -19,7 +19,34 @@ from pathlib import Path
 HOME = Path(os.environ.get("USERPROFILE") or Path.home())
 LAB = Path(os.environ.get("CAUCE_E14_LAB") or HOME / "cauce-lab-e14")
 E14 = Path(__file__).resolve().parents[1] / "e14.py"
-M, F, P = "http://127.0.0.1:8600", "http://127.0.0.1:9365", "http://127.0.0.1:9370"
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "distribucion"))
+import puertos as _TP  # noqa: E402  (tabla única de puertos)
+
+
+def _puertos_de_la_instalacion() -> dict[str, int]:
+    """E31.1: los puertos de la instalación que se prueba, con el MISMO entorno que su ejecutar.cmd
+    (CAUCE_E10_DESPLAZAMIENTO y CAUCE_E14_PUERTO_CITAS; sin ellos, E14: 8600/9365/9370/8200). Antes estaban fijos en
+    los de E14: una prueba lanzada contra una candidata habría hablado con E14. Un valor inválido detiene la prueba."""
+    crudo = os.environ.get("CAUCE_E10_DESPLAZAMIENTO") or "500"
+    try:
+        d = int(crudo)
+        citas = int(os.environ.get("CAUCE_E14_PUERTO_CITAS") or _TP.citas(d))
+    except ValueError:
+        raise SystemExit(f"Configuración de puertos inválida: CAUCE_E10_DESPLAZAMIENTO={crudo!r}") from None
+    if not 0 <= d <= _TP.DESPLAZAMIENTO_MAX:
+        raise SystemExit(f"Configuración de puertos inválida: desplazamiento {d} fuera de 0–{_TP.DESPLAZAMIENTO_MAX}")
+    p = _TP.lab(d, con_citas=True, puerto_citas=citas)
+    lo, hi = _TP.RESERVADO_WFP
+    if any(lo <= v <= hi for v in p.values()):
+        raise SystemExit(f"Configuración de puertos inválida: {p} tiene puertos en {lo}–{hi}")
+    if LAB.resolve() != (HOME / "cauce-lab-e14").resolve() and set(p.values()) & set(_TP.INSTALACIONES["E14"].values()):
+        raise SystemExit(f"{LAB} no es E14 y sus puertos {p} coinciden con los de E14: fije CAUCE_E10_DESPLAZAMIENTO y "
+                         "CAUCE_E14_PUERTO_CITAS como en su ejecutar.cmd")
+    return p
+
+
+PUERTOS = _puertos_de_la_instalacion()
+M, F, P = (f"http://127.0.0.1:{PUERTOS[k]}" for k in ("monitor", "forms", "portal_propio"))
 ABRIDOR = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 PERFIL = {"version": 1, "formulario_id": "frm_tramite_lab", "perfil": "tramite_lab",
           "nombre": "Trámite de laboratorio (portal propio E14)", "url": P + "/tramite",

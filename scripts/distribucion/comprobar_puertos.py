@@ -31,8 +31,12 @@ sys.path.insert(0, str(AQUI))
 import puertos as P  # noqa: E402
 
 DENEGADO = {errno.EACCES, errno.EPERM, 10013}       # 10013 = WSAEACCES
-OCUPADO = {errno.EADDRINUSE, 10048}                  # 10048 = WSAEADDRINUSE
+OCUPADO = {errno.EADDRINUSE, 10048, 98}              # 10048 = WSAEADDRINUSE; 98 = EADDRINUSE de Linux (en Windows errno.EADDRINUSE es 10048)
 OMITIR = {".git", "node_modules", ".venv", "venv", "ms-playwright", "__pycache__", "site-packages"}
+# E31.1 (MSI): el CÓDIGO clonado (los repositorios traen CI, documentación y .bat con puertos de otras instalaciones)
+# no es configuración de la candidata: se revisa solo lo que la instalación genera (ejecutar.cmd, estado.json, datos/…).
+CODIGO_RAIZ = {"ne-src", "perfil"}                                                   # hijos directos del destino
+CODIGO_LAB = {"network-engine", "monitor", "forms", "nodos-coordinador", "informes"}  # hijos directos del laboratorio
 EXT = {".json", ".cmd", ".bat", ".ps1", ".env", ".toml", ".ini", ".cfg", ".yaml", ".yml", ".conf", ".txt"}
 URL_LOCAL = re.compile(r"(?:127\.0\.0\.1|localhost|\[::1\]):(\d{2,5})")
 
@@ -88,6 +92,11 @@ def urls_cruzadas(destino: Path, propios: set[int], ajenos: dict[int, list[str]]
     malas, vistos = [], 0
     for dp, dn, fn in os.walk(destino):
         dn[:] = [d for d in dn if d.lower() not in OMITIR]
+        nivel = len(Path(dp).relative_to(destino).parts)
+        if nivel == 0:
+            dn[:] = [d for d in dn if d.lower() not in CODIGO_RAIZ]
+        elif nivel == 1 and (Path(dp) / "estado.json").exists():                  # carpeta del laboratorio
+            dn[:] = [d for d in dn if d.lower() not in CODIGO_LAB]
         for f in fn:
             ruta = Path(dp) / f
             if ruta.suffix.lower() not in EXT and f.lower() != ".env":

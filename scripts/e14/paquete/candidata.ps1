@@ -11,7 +11,8 @@ DOS operaciones distintas, que NO se mezclan:
   actualizar   Actualiza una instalación EXISTENTE que usted indica (-Lab y -Clon, ambos obligatorios). Muestra qué cambiará y
                exige escribir ACTUALIZAR. Detiene esa instalación, hace UN respaldo y la actualiza. Nunca toca otra.
 
--Simular: no cambia nada (ni clona ni instala); verifica el paquete, resuelve las rutas y muestra lo que haría.
+-Simular: no cambia nada (ni clona en el destino ni instala); verifica el paquete y los puertos, resuelve las rutas y
+muestra lo que haría. Para comprobar los puertos clona el bundle en una carpeta TEMPORAL que borra al terminar.
 Ninguna ruta de E14 está escrita aquí: la instalación existente solo se actúa si usted la nombra.
 #>
 param(
@@ -61,6 +62,28 @@ function Entorno([string]$lab, [string]$resp, [string]$perfil, [bool]$aislado, [
     if ($inst30 -and $inst30.versiones -and $clonV) { $env:CAUCE_E10_VERSIONES = Join-Path $clonV $inst30.versiones }
     if ($aislado) { Remove-Item Env:CAUCE_E14_SIN_AISLAR -ErrorAction SilentlyContinue } else { $env:CAUCE_E14_SIN_AISLAR = '1' }
 }
+# E31.1: los puertos de la candidata se comprueban ANTES de nada (también con -Simular) con comprobar_puertos.py del
+# paquete: desplazamiento válido, declarados = los que usará cada motor del commit, fuera de 9400–9499, sin coincidir con
+# E14 ni con otra instalación y que esta cuenta pueda abrirlos de verdad (sockets temporales; no conecta con E14).
+# Falla cerrado: si el manifiesto fija una instalación y falta la comprobación, o esta rechaza, no se instala nada.
+function ComprobarPuertos([string]$raiz, [string]$destino = '', [switch]$SinSockets) {
+    if (-not $inst30) { return }
+    foreach ($f in 'comprobar_puertos.py', 'puertos.py') {
+        if (-not (Test-Path (Join-Path $Paquete $f))) { Falla "falta $f en el paquete: no se pueden comprobar los puertos (no se instala nada)" }
+    }
+    $a = @('-I', (Join-Path $Paquete 'comprobar_puertos.py'), '--manifiesto', (Join-Path $Paquete 'manifiesto.json'), '--raiz', $raiz)
+    if ($destino) { $a += @('--destino', $destino) }
+    if ($SinSockets) { $a += '--sin-sockets' }
+    $env:PYTHONIOENCODING = 'utf-8'
+    & python @a | Out-Host
+    if ($LASTEXITCODE -ne 0) { Falla "puertos de la candidata RECHAZADOS (código $LASTEXITCODE): no se instala ni se arranca nada" }
+}
+function ComprobarPuertosAntes([switch]$SinSockets) {
+    if (-not $inst30) { return }
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("cauce-puertos-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    try { PrepararClon $tmp; ComprobarPuertos $tmp -SinSockets:$SinSockets }
+    finally { if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue } }
+}
 function E14([string]$clon, [string[]]$args2) { & python (Join-Path $clon 'scripts\e14\e14.py') @args2 | Out-Host; return $LASTEXITCODE }
 function PrepararClon([string]$clon) {
     if (-not (Test-Path (Join-Path $clon '.git'))) { GitCmd clone --quiet $bundle $clon | Out-Null }
@@ -84,6 +107,7 @@ if ($Modo -eq 'nueva') {
     Write-Host "  clon Network Engine : $clon2"; Write-Host "  laboratorio         : $lab"; Write-Host "  respaldos           : $resp"
     Write-Host "  perfil del instalador: $perfil (cachés de pip/npm solo para este proceso; no se migran datos del coordinador del equipo)"
     Write-Host "  se omiten a propósito: accesos directos, Forms aislado (C:\CauceConector), migración del coordinador del equipo, E14 existente"
+    ComprobarPuertosAntes
     if ($Simular) { Write-Host 'SIMULACIÓN: no se ha creado ni instalado nada.'; exit 0 }
     New-Item -ItemType Directory -Force $dest, $perfil | Out-Null
     PrepararClon $clon2
@@ -97,6 +121,8 @@ if ($Modo -eq 'nueva') {
         $(if ($inst30 -and $inst30.versiones) { "set `"CAUCE_E10_VERSIONES=$clon2\$($inst30.versiones -replace '/', '\')`"`r`n" } else { '' }) +
         "python `"$clon2\scripts\e14\e14.py`" %*`r`n"
     [IO.File]::WriteAllText((Join-Path $dest 'ejecutar.cmd'), $cmd, (New-Object Text.UTF8Encoding($false)))
+    # E31.1: lo instalado (lanzador y configuración) usa SOLO los puertos de la candidata
+    ComprobarPuertos $clon2 $dest
     Write-Host "`nInstalación nueva lista en $dest. Para usarla: $dest\ejecutar.cmd iniciar --real  ."
     exit 0
 }
@@ -120,6 +146,7 @@ Write-Host ("  instalado ahora: NE {0} · Monitor {1} · Forms {2}" -f "$($inst.
 Write-Host ("  quedará       : NE {0} · Monitor {1} · Forms {2} · coordinador {3}" -f $commit.Substring(0, 7), $man.monitor.commit.Substring(0, 7), $man.forms.commit.Substring(0, 7), $man.coordinador_nodos.commit.Substring(0, 7))
 Write-Host "  se hará: DETENER esta instalación, UN respaldo de sus datos, actualizar. Los datos se conservan; si falla, se restaura la anterior."
 Write-Host ("  Forms aislado (C:\CauceConector): " + $(if ($esDelUsuario -and -not $propio) { 'se mantiene el de esta instalación' } else { 'NO se toca (esta no es la instalación original del usuario)' }))
+if ($inst30 -and $propio) { ComprobarPuertosAntes -SinSockets }   # puede estar en marcha: se detiene después
 if ($Simular) { Write-Host 'SIMULACIÓN: no se ha detenido ni cambiado nada.'; exit 0 }
 if ($Confirmo -cne 'ACTUALIZAR') {
     if (-not [Environment]::UserInteractive) { Falla 'sin confirmación: pase -Confirmo ACTUALIZAR' 3 }
