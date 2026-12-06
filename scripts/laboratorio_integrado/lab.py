@@ -1009,7 +1009,9 @@ class Lab:
         item("git", shutil.which("git") is not None,
              "presente" if shutil.which("git") else "no está: hace falta para «git pull»; la instalación no lo necesita",
              bloqueante=False)
-        base = self.d if self.d.exists() else self.d.parent
+        base = self.d
+        while not base.exists() and base != base.parent:     # E30: carpeta nueva y anidada → el primer antecesor que exista
+            base = base.parent
         try:
             libre_gb = shutil.disk_usage(base).free / 1e9
         except OSError:
