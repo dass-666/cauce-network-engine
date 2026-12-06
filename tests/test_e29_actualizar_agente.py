@@ -187,6 +187,64 @@ class ActualizacionDelAgente(unittest.TestCase):
         # y si alguien lo cambiara durante la actualización, se detectaría: la comparación está en el informe
         self.assertEqual(json.loads(r.stdout)["problemas"], [])
 
+    def test_inspeccionar_y_actualizar_no_reescriben_las_credenciales(self):
+        """Regresión (hallada en la MSI con DPAPI): abrir TokenStore reescribe tokens.dat y con DPAPI cada reescritura da bytes
+        distintos, así que la actualización se revertía siempre y «inspeccionar» no era de solo lectura."""
+        tok = os.path.join(self.datos, "tokens.dat")
+        st0 = os.stat(tok)
+        for _ in range(2):
+            subprocess.run([sys.executable, ACT, "inspeccionar", "--codigo", self.codigo, "--config", self.cfg], capture_output=True, check=True)
+        st1 = os.stat(tok)
+        self.assertEqual((st0.st_mtime_ns, st0.st_ino), (st1.st_mtime_ns, st1.st_ino), "inspeccionar tocó tokens.dat")
+        r = self._actualizar(self._paquete())
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        st2 = os.stat(tok)
+        self.assertEqual((st0.st_mtime_ns, st0.st_ino), (st2.st_mtime_ns, st2.st_ino), "actualizar tocó tokens.dat")
+
+    def test_se_compara_el_contenido_de_las_credenciales_y_no_sus_bytes(self):
+        """Con DPAPI los bytes cambian aunque el contenido sea el mismo: se simula reescribiendo el archivo con otro formato."""
+        def sonda():
+            return json.loads(subprocess.run([sys.executable, ACT, "inspeccionar", "--codigo", self.codigo, "--config", self.cfg],
+                                             capture_output=True, text=True, check=True).stdout)
+        a = sonda()
+        tok = os.path.join(self.datos, "tokens.dat")
+        raw = open(tok, "rb").read()
+        magia, cuerpo = raw.split(b"\n", 1)
+        self.assertTrue(magia.startswith(b"CAUCE-"))
+        if magia.startswith(b"CAUCE-PLAIN"):     # Linux (sin DPAPI): mismo contenido, otros bytes
+            open(tok, "wb").write(magia + b"\n" + json.dumps(json.loads(cuerpo), indent=2).encode())
+            self.assertNotEqual(open(tok, "rb").read(), raw)
+        b = sonda()
+        self.assertEqual(a["tokens_contenido_sha"], b["tokens_contenido_sha"])
+        self.assertEqual(a["tokens"], b["tokens"])
+
+    def test_si_cambia_el_contenido_de_las_credenciales_se_revierte(self):
+        """El otro lado: una credencial realmente distinta tras actualizar SÍ es un problema."""
+        p = self._paquete()
+        tok = os.path.join(self.datos, "tokens.dat")
+        # el paquete «malo» incluye un código que revoca la credencial al cargar la configuración
+        with zipfile.ZipFile(p) as zf:
+            archivos = {n: zf.read(n) for n in zf.namelist()}
+        extra = (b"\nimport json as _j, os as _o\n_t = _o.path.join(_o.environ.get('CAUCE_TEST_TOK',''), 'tokens.dat')\n"
+                 b"if _o.environ.get('CAUCE_TEST_TOK') and _o.path.exists(_t):\n"
+                 b"    _raw = open(_t,'rb').read(); _m, _c = _raw.split(b'\\n', 1); _d = _j.loads(_c)\n"
+                 b"    for _x in _d['tokens']: _x['revoked_at'] = 1.0\n"
+                 b"    open(_t,'wb').write(_m + b'\\n' + _j.dumps(_d).encode())\n")
+        archivos["cauce/remote/nodeconfig.py"] += extra
+        man = json.loads(archivos["MANIFEST.json"])
+        man["archivos"]["cauce/remote/nodeconfig.py"] = hashlib.sha256(archivos["cauce/remote/nodeconfig.py"]).hexdigest()
+        archivos["MANIFEST.json"] = json.dumps(man).encode()
+        mal = os.path.join(self.tmp, "mal2.zip")
+        with zipfile.ZipFile(mal, "w") as zf:
+            for n, b in archivos.items():
+                zf.writestr(n, b)
+        r = subprocess.run([sys.executable, ACT, "actualizar", "--paquete", mal, "--codigo", self.codigo, "--config", self.cfg],
+                           capture_output=True, text=True, env={**os.environ, "CAUCE_TEST_TOK": self.datos})
+        inf = json.loads(r.stdout)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertTrue(inf["revertida"])
+        self.assertTrue(any("credenciales" in x for x in inf["problemas"]))
+
     def test_no_actualiza_con_el_agente_en_marcha(self):
         self._arrancar()
         r = self._actualizar(self._paquete())

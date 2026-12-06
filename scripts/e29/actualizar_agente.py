@@ -33,10 +33,10 @@ import time
 import zipfile
 
 SONDA = r'''
-import json, sys, os
+import json, sys, os, hashlib
 from cauce import __version__
 from cauce.remote import nodeconfig
-from cauce.tokens import TokenStore
+from cauce.secrets_store import read_secret
 from cauce.audit import verify_file
 cfg = nodeconfig.load(sys.argv[1])
 d = cfg["data_dir"]
@@ -47,11 +47,19 @@ try:
     out["features"] = list(FEATURES)
 except Exception:
     out["features"] = []
+# SOLO LECTURA: NO se abre TokenStore (su arranque reescribe tokens.dat como sonda de escritura y, con DPAPI, cada
+# reescritura da bytes distintos). Se descifra y se compara el CONTENIDO, nunca los bytes.
 tp = os.path.join(d, "tokens.dat")
 if os.path.exists(tp):
-    st = TokenStore(tp)
-    out["tokens"] = [{"id": t["id"], "name": t["name"], "scope": t["scope"], "revocada": bool(t["revoked_at"])} for t in st.list()]
-    out["tokens_bloqueado"] = st.status()["locked"]
+    try:
+        data = json.loads(read_secret(tp))
+        out["tokens"] = [{"id": t["id"], "name": t["name"], "scope": t["scope"], "revocada": bool(t.get("revoked_at"))}
+                         for t in data.get("tokens", [])]
+        out["tokens_contenido_sha"] = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+    except Exception as e:
+        out["tokens_bloqueado"] = "store_unreadable:" + type(e).__name__
+    if os.path.exists(tp + ".lock"):
+        out["tokens_bloqueado"] = "marcador de bloqueo presente"
 ap = os.path.join(d, "node-audit.jsonl")
 if os.path.exists(ap):
     ok, rota = verify_file(ap)
@@ -72,7 +80,8 @@ def _sha(path: str) -> str | None:
 
 
 def _huellas(data_dir: str) -> dict[str, str | None]:
-    return {n: _sha(os.path.join(data_dir, n)) for n in ("tokens.dat", "node-audit.jsonl", "results.jsonl", "ops.jsonl")}
+    """Huellas de bytes de los archivos que la actualización NO debe tocar. tokens.dat va aparte (contenido descifrado, ver SONDA)."""
+    return {n: _sha(os.path.join(data_dir, n)) for n in ("node-audit.jsonl", "results.jsonl", "ops.jsonl")}
 
 
 def _version_texto(codigo: str) -> str | None:
@@ -203,7 +212,7 @@ def cmd_actualizar(a) -> dict:
             problemas.append("cambió la carpeta de datos")
         if despues["listen"] != antes["listen"] or despues["targets"] != antes["targets"]:
             problemas.append("cambió la configuración efectiva (escucha o destinos)")
-        if despues.get("tokens") != antes.get("tokens"):
+        if despues.get("tokens") != antes.get("tokens") or despues.get("tokens_contenido_sha") != antes.get("tokens_contenido_sha"):
             problemas.append("cambiaron las credenciales del nodo")
         if _arranque(codigo) != antes["arranque"]:
             problemas.append("cambió el mecanismo de arranque (scripts, carpeta Inicio o tareas programadas)")
