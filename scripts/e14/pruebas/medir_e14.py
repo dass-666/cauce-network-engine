@@ -26,6 +26,7 @@ SAL.mkdir(parents=True, exist_ok=True)
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 20
 CUENTA = "cauce_conector"
 S = K.Sesion()
+print(f"Instalación: {K.LAB} · Monitor {K.M} · Forms {K.F} · portal propio {K.P}", flush=True)
 if not S.entrar() or not S.asegurar_perfil():
     print("E14 no responde o no se pudo dejar el perfil aprobado.")
     sys.exit(2)
@@ -60,11 +61,14 @@ def procesos() -> dict[str, list[tuple[psutil.Process, str]]]:
         cl = c.lower()
         if AISLADO and u == CUENTA:
             out["forms"].append((p, tipo_forms(p, c)))
-        elif "-m cauce " in c and LABS.replace("\\", "/") in cl.replace("\\", "/") or ("-m cauce" in c and "9380" in c):
+        # E31.1: la carpeta COMPLETA de esta instalación (una candidata también tiene «cauce-lab-e14» en su ruta) y el
+        # puerto de SU Network Engine
+        elif "-m cauce " in c and LABS.replace("\\", "/") in cl.replace("\\", "/") or \
+                ("-m cauce" in c and str(K.PUERTOS["network_engine"]) in c):
             out["network_engine"].append((p, "python"))
-        elif "-m monitoreo" in c and "cauce-lab-e14" in cl:
+        elif "-m monitoreo" in c and LABS.replace("\\", "/") in cl.replace("\\", "/"):
             out["monitor"].append((p, "python"))
-        elif not AISLADO and "cauce_form_connector.web.app" in c and "cauce-lab-e14" in cl:
+        elif not AISLADO and "cauce_form_connector.web.app" in c and LABS.replace("\\", "/") in cl.replace("\\", "/"):
             forms_raiz.append(p)
     # En Windows el Python de un entorno virtual es un lanzador que arranca el intérprete real: los dos llevan la misma
     # línea de órdenes y uno es hijo del otro. Cada proceso se cuenta UNA vez (E13 lo contaba dos: su cifra de memoria

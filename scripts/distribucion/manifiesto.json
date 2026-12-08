@@ -1,0 +1,64 @@
+{
+  "esquema": "cauce.distribucion/1",
+  "nombre": "Cauce E30-rc1",
+  "estado": "CANDIDATA EN REVISIÓN: ramas sin fusionar, sin etiquetar y sin instalar en la MSI. Solo datos ficticios y portal propio.",
+  "_uso": "Manifiesto ÚNICO de distribución (E30 · T3/T10). Sirve como archivo de versiones del laboratorio (CAUCE_LAB_VERSIONES / CAUCE_E10_VERSIONES) y lo comprueba scripts/distribucion/combinacion.py. Los archivos versiones_eNN.json quedan como historial de cada instalación.",
+  "network_engine": {
+    "repo": "dass-666/cauce-network-engine",
+    "version": "0.2.0.dev0",
+    "rama": "claude/e30-bloqueos",
+    "base": "e0ddbbb6d848888b481ed72896448bb8c885d075",
+    "_nota": "Network Engine es el repositorio que CONTIENE este manifiesto: su commit exacto lo fija el paquete (crear_paquete_e14.py) y la CI usa el del propio checkout. «base» = main e0ddbbb (E29), que debe estar contenido."
+  },
+  "monitor": {
+    "repo": "dass-666/cauce-monitor-engine",
+    "commit": "5f27ee8febcbef3db84636db37c7db1d1ca8bafc",
+    "rama": "claude/project-thread-we4qf7",
+    "version": "2.2.2-dev",
+    "_nota": "master 336bd5a (E27.1) + E30 T11 (token de laboratorio solo a loopback) + T8 (aviso de inciertas de más de 24 h)."
+  },
+  "forms": {
+    "repo": "dass-666/CAUCE-UNIVERSAL-CONEXION",
+    "commit": "10ce87af97c5943237a17c4f02d3b189e6a47a02",
+    "rama": "claude/e30-contrato-vigente",
+    "version": "0.2.0rc2",
+    "_nota": "main 7a93cb7 (mismo código que 1306e2a de E14) + E30 T4 (contrato con NE vigente) + T5 (requirements.lock, playwright 1.63.0)."
+  },
+  "coordinador_nodos": {
+    "repo": "dass-666/cauce-network-engine",
+    "commit": "703be266073b92f1ca792cc10e22bec40802c327",
+    "rama": "main",
+    "version": "0.2.0.dev0",
+    "opcional": true,
+    "activo_por_defecto": false,
+    "_nota": "D4 (Diego, 06-12): multinodo en pausa. Se conserva el componente de E27.2 sin cambios; el publicador solo arranca con autorización guardada (T1) y nunca en el perfil operativo."
+  },
+  "puertos": {
+    "monitor": 8100,
+    "forms": 8865,
+    "network_engine": 8880,
+    "servidor_laboratorio": 8870
+  },
+  "chromium": {
+    "monitor": {"playwright": "1.63.0", "revision": "1243"},
+    "forms": {"playwright": "1.65.3", "revision": "1255"},
+    "_nota": "No unificado: con Playwright 1.63.0 Forms se bloquea al cerrar un WebSocket desde route_web_socket (modo sin conexión; test_security se cuelga). Forms exige >= 1.65. Unificar = subir Monitor a 1.65.3 con su CI completa (cambio aparte)."
+  },
+  "perfiles": {
+    "candidata_paralela": {
+      "desplazamiento": 150,
+      "puerto_citas": 9025,
+      "carpeta_propuesta": "D:\\Cauce\\candidata-e31",
+      "aislamiento_forms": false,
+      "_nota": "E31.1: +150 (Monitor 8250, Forms 9015, NE 9030, portal 9020, citas 9025). El +600 anterior caía en 9400-9499, rango que los filtros de E13/E14 reservan a la cuenta aislada. Instalación paralela de LABORATORIO junto a E14 (que no se toca). Sin puesto aislado: sus reglas de cortafuegos son las de E14 (9370/9380/9399) y crear otras exige administrador y autorización."
+    },
+    "operativo": {
+      "desplazamiento": 700,
+      "monitor_entorno": "produccion",
+      "laboratorio": false,
+      "publicador_nodos": false,
+      "rotacion": false,
+      "_nota": "Diseño y comprobación en scripts/distribucion/perfil_operativo.py y docs/E30_PERFIL_OPERATIVO.md. No instalado."
+    }
+  }
+}

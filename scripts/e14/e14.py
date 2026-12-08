@@ -50,6 +50,9 @@ sys.path.insert(0, str(RAIZ / "scripts" / "e13"))
 sys.path.insert(0, str(RAIZ / "scripts" / "laboratorio_integrado"))
 import e13 as T  # noqa: E402  (fija E10 con las variables de arriba; aquí solo se añade lo de E14)
 import puesto_aislado as PA  # noqa: E402
+sys.path.insert(0, str(AQUI))
+import identidad_proceso as IP  # noqa: E402  (E31.3: identidad segura antes de terminar procesos)
+import operacion_e14 as OP  # noqa: E402  (E30: autorización del publicador y registro de paradas)
 
 E, C = T.E, T.C
 NOMBRE = "E14"
@@ -198,6 +201,25 @@ def instalar(esperado: str | None, fuente_forms: str | None = None) -> int:
     return 0
 
 
+def _puertos_de_la_candidata() -> str | None:
+    """E31.1: una instalación PARALELA no arranca si sus puertos no se pueden abrir de verdad (rango reservado, rangos
+    excluidos de Windows, desplazamiento inválido). Solo abre y cierra sockets temporales; no consulta a E14."""
+    if os.environ.get("CAUCE_E14_SIN_AISLAR") != "1":
+        return None
+    sys.path.insert(0, str(RAIZ / "scripts" / "distribucion"))
+    try:
+        import comprobar_puertos as CP
+        desp = int(os.environ.get("CAUCE_E10_DESPLAZAMIENTO") or -1)
+        malos = [x for x in CP.comprobar(desp, PUERTO_CITAS, RAIZ, None, probar_sockets=True) if x["estado"] == "FALLA"]
+    except (ValueError, SystemExit) as e:
+        return f"configuración de puertos inválida: {e}"
+    finally:
+        sys.path.pop(0)
+    if malos:
+        return "los puertos de esta instalación no se pueden usar: " + "; ".join(f"{x['nombre']} ({x['detalle']})" for x in malos[:4])
+    return None
+
+
 def iniciar(abrir: bool = True, real: bool = False) -> int:
     err = E.comprobar() + otras_paradas()
     if err:
@@ -209,6 +231,10 @@ def iniciar(abrir: bool = True, real: bool = False) -> int:
         return 2
     if C.puerto_ocupado(T.PUERTO_PORTAL):
         E.decir(f"ERROR: el puerto {T.PUERTO_PORTAL} del portal propio está ocupado: detén E14 (o E13) antes")
+        return 2
+    r = _puertos_de_la_candidata()
+    if r:
+        E.decir("ERROR: " + r)
         return 2
     lab = E.e10_lab()
     E.decir(f"E14 · laboratorio: red {'REAL (mediciones de este equipo)' if real else 'SIMULADA'}, portal PROPIO en 127.0.0.1, expedientes FICTICIOS.")
@@ -246,6 +272,7 @@ def iniciar(abrir: bool = True, real: bool = False) -> int:
                          cwd=str(lab / "forms"), stdout=log, stderr=log, creationflags=0x00000200 | 0x08000000 if E.WINDOWS else 0,
                          start_new_session=not E.WINDOWS)
     T._pid_portal().write_text(str(p.pid))
+    IP.registrar(T._pid_portal(), p.pid)            # E31.3: identidad al nacer
     for _ in range(40):
         if C.puerto_ocupado(T.PUERTO_PORTAL):
             break
@@ -255,6 +282,7 @@ def iniciar(abrir: bool = True, real: bool = False) -> int:
         detener()
         return 1
     E.decir(iniciar_publicador_nodos())
+    _registrar_arranque("real" if real else "simulado")
     E.decir("")
     for k, u in urls().items():
         E.decir(f"  {k}: {u.split('#sesion=')[0]}")
@@ -284,11 +312,75 @@ def abrir_conexiones() -> int:
 
 def detener(forzar: bool = False) -> int:
     modo_aislado()
+    reg = _registros()
+    vivos = {n: OP.pid_vivo(p) for n, p in _procesos().items()}
+    OP.marcar_deteniendo(reg, "detener" + (" --forzar" if forzar else ""))
     rc = E.lab_py("detener", *(["--forzar"] if forzar else []))
     E.decir(T.detener_portal())
     E.decir(detener_portal_citas())
     E.decir(detener_publicador_nodos())
+    OP.detener_vigia(reg)
+    OP.registrar_parada(reg, "detener" + (" --forzar" if forzar else ""), rc, vivos)
     return rc
+
+
+# ------------------------------------------------------------------ E30 · T7a · registro de arranques y paradas
+def _registros() -> Path:
+    return E.e10_lab() / "registros"
+
+
+def _procesos() -> dict:
+    """PID de todo lo que arranca esta instalación (motores, portales y publicador). Solo lee archivos de PID."""
+    lab = E.e10_lab()
+    try:
+        pids = dict((json.loads((lab / "estado.json").read_text("utf-8")).get("pids") or {}))
+    except (OSError, ValueError):
+        pids = {}
+    for nombre, f in (("portal_propio", T._pid_portal()), ("portal_citas", lab / "portal_citas.pid"),
+                      ("publicador_nodos", _datos_ne() / "nodos_remotos_publicador.pid")):
+        try:
+            pids[nombre] = int(f.read_text().strip())
+        except (OSError, ValueError):
+            pass
+    return {k: v for k, v in pids.items() if isinstance(v, int)}
+
+
+def _registrar_arranque(modo: str) -> None:
+    reg = _registros()
+    procs = _procesos()
+    try:
+        aid = OP.registrar_arranque(reg, procs, modo=modo, instalacion=NOMBRE,
+                                    commit_ne=C.git(RAIZ, "rev-parse", "HEAD")[:12], aislado=modo_aislado())
+        OP.lanzar_vigia(reg, aid, procs, log=E.e10_lab() / "informes" / "vigia.log")
+        E.decir(f"  Registro de arranques y paradas: {reg / OP.ARCHIVO_PARADAS} (vigía de procesos en marcha)")
+    except OSError as e:            # el registro nunca impide trabajar, pero se avisa
+        E.decir(f"  AVISO: no se pudo anotar el arranque ({type(e).__name__}: {e})")
+
+
+def nodos(argv: list[str]) -> int:
+    """E30 · T1: «nodos estado | activar --por NOMBRE --motivo TEXTO | desactivar [--motivo TEXTO]»."""
+    sub = argv[0] if argv else "estado"
+    opt = lambda n: argv[argv.index(n) + 1] if n in argv and argv.index(n) + 1 < len(argv) else ""  # noqa: E731
+    if sub == "activar":
+        try:
+            a = OP.fijar_publicador(_datos_ne(), True, opt("--por"), opt("--motivo"), _registros())
+        except ValueError as e:
+            E.decir("ERROR: " + str(e))
+            return 2
+        E.decir(f"Publicador de nodos remotos AUTORIZADO por {a['por']} ({a['motivo']}). Contactará los nodos registrados "
+                "cada 30 s mientras Cauce esté en marcha; las CONSULTAS siguen pausadas hasta que se activen aparte.")
+        if a["forzado_apagado"]:
+            E.decir("AVISO: CAUCE_E14_SIN_NODOS=1 está puesto: el apagado forzado gana y no arrancará.")
+        elif e14_en_marcha():
+            E.decir(iniciar_publicador_nodos())
+        return 0
+    if sub == "desactivar":
+        OP.fijar_publicador(_datos_ne(), False, opt("--por") or "operador", opt("--motivo") or "desactivado", _registros())
+        E.decir(detener_publicador_nodos())
+        E.decir("Publicador de nodos remotos DESACTIVADO. «Iniciar» ya no contacta ningún nodo.")
+        return 0
+    print(json.dumps(OP.autorizacion_publicador(_datos_ne()), ensure_ascii=False))
+    return 0
 
 
 # ------------------------------------------------------------------ E20 · publicador de nodos remotos
@@ -328,12 +420,12 @@ def _download_zip(url: str, limite_s: float = 240.0, max_bytes: int = 60 * 1024 
 def instalar_coordinador_nodos() -> str:
     """Instala el coordinador de nodos remotos en el commit EXACTO de versiones_e14.json (carpeta nodos-coordinador) y migra
     el registro de nodos anterior si lo hay. Es un componente opcional: un fallo aquí solo se avisa."""
-    try:
-        v = json.loads((AQUI / "versiones_e14.json").read_text("utf-8")).get("coordinador_nodos")
+    try:   # E30 · T3: el MISMO archivo de versiones que el resto de la instalación (p. ej. el manifiesto de distribución)
+        v = json.loads(Path(E.VERSIONES).read_text("utf-8")).get("coordinador_nodos")
     except (OSError, ValueError):
         v = None
     if not v:
-        return "nodos remotos: coordinador no definido en versiones_e14.json (no se instala)"
+        return f"nodos remotos: coordinador no definido en {Path(E.VERSIONES).name} (no se instala)"
     destino, marca = _coordinador_nodos(), _coordinador_nodos() / ".commit"
     try:
         if marca.read_text("utf-8").strip() == v["commit"] and (destino / "cauce" / "remote" / "coordinator.py").exists():
@@ -395,21 +487,32 @@ def _migrar_datos_coordinador() -> int:
 
 def iniciar_publicador_nodos() -> str:
     """Arranca (una sola vez) el publicador que alimenta «Conexiones → Nodos remotos». Sin coordinador instalado o si no
-    arranca, Cauce sigue igual: solo falta esa sección. No abre puertos ni toca Windows."""
+    arranca, Cauce sigue igual: solo falta esa sección. No abre puertos ni toca Windows.
+    E30 · T1: SOLO con autorización guardada (``e14.py nodos activar``); apagado por defecto."""
     coord = _coordinador_nodos()
-    if not (coord / "cauce" / "remote" / "coordinator.py").exists() or os.environ.get("CAUCE_E14_SIN_NODOS") == "1":
+    if os.environ.get("CAUCE_E14_SIN_NODOS") == "1":
+        return "nodos remotos: apagado forzado (CAUCE_E14_SIN_NODOS=1): no se contacta ningún nodo"
+    if not (coord / "cauce" / "remote" / "coordinator.py").exists():
         return "nodos remotos: sin coordinador instalado (no se inicia el publicador; Cauce funciona igual)"
+    aut = OP.autorizacion_publicador(_datos_ne())
+    if not aut["efectivo"]:
+        return ("nodos remotos: publicador APAGADO (" + str(aut["motivo"]) + "). No se contacta ningún nodo. "
+                "Para autorizarlo: e14.py nodos activar --por NOMBRE --motivo TEXTO")
     pidf = _datos_ne() / "nodos_remotos_publicador.pid"
     try:
         if _pid_vivo(int(pidf.read_text().strip())):
             return "nodos remotos: el publicador ya estaba en marcha"
     except (OSError, ValueError):
         pass
-    log = open(E.e10_lab() / "informes" / "nodos_remotos_publicador.log", "ab")
-    p = subprocess.Popen([sys.executable, str(AQUI / "nodos_remotos_publicador.py"), "--coordinador", str(coord),
-                          "--datos", str(_datos_ne()), "--datos-coordinador", str(_datos_coordinador())], cwd=str(RAIZ),
-                         stdout=log, stderr=log, creationflags=0x00000200 | 0x08000000 if E.WINDOWS else 0,
-                         start_new_session=not E.WINDOWS)
+    # El hijo hereda su propia copia del registro: este proceso cierra la suya (en Windows, un identificador abierto
+    # impide mover o borrar el registro mientras dure este proceso).
+    with open(E.e10_lab() / "informes" / "nodos_remotos_publicador.log", "ab") as log:
+        p = subprocess.Popen([sys.executable, str(AQUI / "nodos_remotos_publicador.py"), "--coordinador", str(coord),
+                              "--datos", str(_datos_ne()), "--datos-coordinador", str(_datos_coordinador()),
+                              "--exigir-autorizacion"], cwd=str(RAIZ),
+                             stdout=log, stderr=log, creationflags=0x00000200 | 0x08000000 if E.WINDOWS else 0,
+                             start_new_session=not E.WINDOWS)
+    IP.registrar(pidf, p.pid)                       # E31.3: identidad al nacer
     time.sleep(3.0)
     if p.poll() is not None:
         return (f"AVISO nodos remotos: el publicador terminó al arrancar (código {p.returncode}; ver informes/"
@@ -423,21 +526,21 @@ def detener_publicador_nodos() -> str:
         pid = int(pidf.read_text().strip())
     except (OSError, ValueError):
         return "nodos remotos: sin publicador"
-    if _pid_vivo(pid):
-        if E.WINDOWS:
-            subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
-        else:
-            os.kill(pid, 15)
-    try:
-        pidf.unlink()
-    except OSError:
-        pass
-    return f"nodos remotos: publicador detenido (PID {pid})"
+    # E31.3: solo se termina si se demuestra que ES el publicador de esta instalación
+    r = IP.terminar(pid, archivo_pid=pidf, raices=(E.e10_lab(), RAIZ), marcas=("nodos_remotos_publicador",))
+    if not r["terminado"] and not r.get("ausente"):
+        return f"nodos remotos: publicador NO detenido (PID {pid}): {r['motivo']}"
+    IP.olvidar(pidf)
+    return f"nodos remotos: publicador detenido (PID {pid})" if r["terminado"] else \
+        f"nodos remotos: el PID {pid} ya no era el publicador ({r['motivo']}); no se tocó"
 
 
 # ------------------------------------------------------------------ E15 · portal propio de citas
 # E27.1 (MSI): con E14 (desplazamiento 500) sigue en 8200; una instalación NUEVA en paralelo (+400) usa 8100 y no choca
-PUERTO_CITAS = 8200 + (int(os.environ.get("CAUCE_E10_DESPLAZAMIENTO") or 500) - 500)
+# E30 · T9: la fórmula hace coincidir el portal de citas con el Monitor de la instalación con 400 menos (con +600, 8300 =
+# Monitor de E10; E31.1: 9400–9499 está reservado y la candidata usa +150). CAUCE_E14_PUERTO_CITAS lo fija aparte (la candidata E31.1 usa 9025); sin ella, igual que antes.
+PUERTO_CITAS = int(os.environ.get("CAUCE_E14_PUERTO_CITAS") or
+                   8200 + (int(os.environ.get("CAUCE_E10_DESPLAZAMIENTO") or 500) - 500))
 TOKEN_CONSULTA_LAB = "token-prueba-portal-local"     # el de monitoreo/captura/portal.py: solo 127.0.0.1, datos ficticios
 
 
@@ -468,6 +571,7 @@ def iniciar_portal_citas() -> str | None:
                           "--datos", str(d / "estado.json")], cwd=str(lab / "monitor"), env=env, stdout=log, stderr=log,
                          creationflags=0x00000200 | 0x08000000 if E.WINDOWS else 0, start_new_session=not E.WINDOWS)
     (lab / "portal_citas.pid").write_text(str(p.pid))
+    IP.registrar(lab / "portal_citas.pid", p.pid)   # E31.3
     for _ in range(40):
         if C.puerto_ocupado(PUERTO_CITAS):
             return None
@@ -482,17 +586,14 @@ def detener_portal_citas() -> str:
     try:
         pid = int(f.read_text().strip())
     except ValueError:
-        f.unlink(missing_ok=True)
+        IP.olvidar(f)
         return "pid del portal de citas ilegible: borrado"
-    if E.WINDOWS:
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
-    else:
-        try:
-            os.kill(pid, 15)
-        except OSError:
-            pass
-    f.unlink(missing_ok=True)
-    return f"portal de citas detenido (PID {pid})"
+    # E31.3: solo se termina si se demuestra que ES el portal de citas de esta instalación
+    r = IP.terminar(pid, archivo_pid=f, raices=(E.e10_lab(), RAIZ), marcas=("portal_reservas",))
+    if not r["terminado"] and not r.get("ausente"):
+        return f"portal de citas NO detenido (PID {pid}): {r['motivo']}"
+    IP.olvidar(f)
+    return f"portal de citas detenido (PID {pid})" if r["terminado"] else f"portal de citas: el PID {pid} ya no era suyo ({r['motivo']}); no se tocó"
 
 
 def situacion() -> dict:
@@ -501,7 +602,12 @@ def situacion() -> dict:
     lab = E.e10_lab()
     out = {"nombre": NOMBRE, "carpeta": str(lab), "aislado": aislado, "instalado": (lab / "estado.json").exists(),
            "portal": {"puerto": T.PUERTO_PORTAL, "en_marcha": C.puerto_ocupado(T.PUERTO_PORTAL)},
-           "otras": otras_paradas(), "clon": C.git(RAIZ, "rev-parse", "HEAD")[:12]}
+           "otras": otras_paradas(), "clon": C.git(RAIZ, "rev-parse", "HEAD")[:12],
+           "publicador_nodos": OP.autorizacion_publicador(_datos_ne()), "paradas": OP.resumen(_registros())}
+    try:
+        out["publicador_nodos"]["en_marcha"] = OP.pid_vivo(int((_datos_ne() / "nodos_remotos_publicador.pid").read_text().strip()))
+    except (OSError, ValueError):
+        out["publicador_nodos"]["en_marcha"] = False
     if out["instalado"]:
         r = subprocess.run([sys.executable, str(E.LAB_PKG / "lab.py"), "--dir", str(lab), "situacion"], cwd=str(E.LAB_PKG),
                            env=E.entorno(), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
@@ -581,6 +687,28 @@ def diagnostico() -> int:
             p("ERROR", "Permisos de la instalación", f"{lab} admite escritura de otras cuentas")
         elif lab.exists():
             p("OK", "Permisos de la instalación", "solo el dueño, SYSTEM y Administradores")
+    # E30 · T1 y T7a: publicador de nodos y paradas (solo lee; los eventos de Windows con wevtutil, sin administrador)
+    aut = s.get("publicador_nodos") or {}
+    p("OK" if not aut.get("efectivo") else "AVISO", "Publicador de nodos remotos",
+      ("AUTORIZADO por " + str(aut.get("por")) + f" ({aut.get('motivo')}); en marcha: {aut.get('en_marcha')}") if aut.get("efectivo")
+      else "apagado: " + ("apagado forzado (CAUCE_E14_SIN_NODOS=1)" if aut.get("forzado_apagado") else str(aut.get("motivo"))))
+    reg = _registros()
+    nueva = OP.revisar_parada_anterior(reg) if s["instalado"] and not e14_en_marcha() else None
+    res = OP.resumen(reg)
+    if nueva:
+        p("AVISO", "Parada inesperada", f"el arranque {nueva.get('id_arranque')} terminó sin «Detener»; último latido "
+          f"{nueva.get('ultimo_latido') or 'desconocido'}; causa NO demostrada (ver registros/paradas.jsonl)")
+    p("OK" if not res["paradas_inesperadas"] else "AVISO", "Registro de paradas",
+      f"{res['paradas_inesperadas']} parada(s) inesperada(s) registradas; último arranque "
+      f"{(res.get('ultimo_arranque') or {}).get('ts') or 'ninguno'}")
+    if os.name == "nt":
+        w = OP.eventos_windows(time.time() - 72 * 3600, time.time())
+        if not w["disponible"]:
+            p("AVISO", "Eventos de Windows (72 h)", "no se pudieron leer: " + str(w.get("motivo")))
+        else:
+            ev = w["eventos"]
+            p("OK", "Eventos de Windows (72 h)", (f"{len(ev)} de apagado/suspensión/sesión; últimos: " + "; ".join(
+                f"{e['hora'][:16]} {e['id']}" for e in ev[-4:])) if ev else "ninguno de apagado, suspensión ni cierre de sesión")
     ancho = max(len(n) for _, n, _ in puntos)
     for nivel, nombre, detalle in puntos:
         E.decir(f"  [{nivel:5}] {nombre.ljust(ancho)}  {detalle}")
@@ -672,6 +800,8 @@ def restaurar(zpath: str) -> int:
     if rc != 0:
         return rc
     _limpiar_volatiles_nodos()                    # un respaldo antiguo puede traer un PID o órdenes que ya no valen
+    OP.apagar_por_restauracion(_datos_ne(), _registros())      # E30 · T1: un respaldo nunca reactiva el publicador
+    E.decir("Publicador de nodos remotos: APAGADO tras restaurar (hay que volver a autorizarlo si se quiere).")
     origen = E.e10_lab() / "datos" / DATOS_PUESTO
     if origen.is_dir():
         tmp = E.e10_lab() / "datos" / "puesto-restaurar.zip"
@@ -692,7 +822,7 @@ def restaurar(zpath: str) -> int:
 def desinstalar(borrar_datos: bool) -> int:
     """Quita los PROGRAMAS de E14. Conserva datos, informes y respaldos salvo --borrar-datos + frase. Nunca toca la
     cuenta restringida, sus permisos, el cortafuegos, los filtros ni E11/E12/E13."""
-    modo_aislado()
+    aislado = modo_aislado()
     lab = E.e10_lab()
     if not lab.exists():
         E.decir("E14 no está instalada.")
@@ -718,7 +848,10 @@ def desinstalar(borrar_datos: bool) -> int:
         else:
             continue
         quitados.append(nombre)
-    for x in (PA.raiz() / "forms-e14", PA.raiz() / "ms-playwright-e14", PA.raiz() / "config-e14", PA.raiz() / "forms-e14.anterior"):
+    # E31: lo compartido con E14 (C:\CauceConector y su acceso directo) solo se toca si ESTA instalación usa el puesto
+    # aislado. Una instalación paralela (sin aislar) NUNCA lo borra: pertenece a la E14 del equipo.
+    for x in ((PA.raiz() / "forms-e14", PA.raiz() / "ms-playwright-e14", PA.raiz() / "config-e14",
+               PA.raiz() / "forms-e14.anterior") if aislado else ()):
         if x.is_dir():
             shutil.rmtree(x, ignore_errors=True)
             quitados.append(str(x))
@@ -726,13 +859,13 @@ def desinstalar(borrar_datos: bool) -> int:
     if nav.is_dir():
         shutil.rmtree(nav, ignore_errors=True)          # el navegador no es un dato: se reinstala
     if borrar_datos:
-        for x in (lab / "datos", lab / "informes", lab / "registros", _datos_puesto()):
+        for x in (lab / "datos", lab / "informes", lab / "registros", *((_datos_puesto(),) if aislado else ())):
             shutil.rmtree(x, ignore_errors=True)
         try:
             lab.rmdir()
         except OSError:
             pass
-    for nombre in ("Cauce E14.lnk",):
+    for nombre in (("Cauce E14.lnk",) if aislado else ()):
         acceso = _home / "Desktop" / nombre
         if acceso.exists():
             acceso.unlink()
@@ -746,6 +879,10 @@ def desinstalar(borrar_datos: bool) -> int:
 def acceso_directo() -> int:
     """Acceso «Cauce E14» en el escritorio: abre el panel sin terminal (pythonw)."""
     if os.name != "nt":
+        return 0
+    if os.environ.get("CAUCE_E14_SIN_AISLAR") == "1":
+        # E31: una instalación paralela (la candidata) usaría el MISMO nombre que el acceso de E14 y lo pisaría
+        E.decir("Acceso directo NO creado: esta es una instalación paralela y «Cauce E14.lnk» es el de la E14 del equipo.")
         return 0
     pyw = Path(sys.executable).with_name("pythonw.exe")
     destino = _home / "Desktop" / "Cauce E14.lnk"
@@ -775,6 +912,23 @@ def main(argv=None) -> int:
         return iniciar("--no-abrir" not in argv, real="--real" in argv)
     if cmd == "detener":
         return detener("--forzar" in argv)
+    if cmd == "nodos":
+        return nodos(argv[1:])
+    if cmd == "arranque":           # E30 · T7b: estado | activar | desactivar [--crear-tarea-real]
+        acc = argv[1] if len(argv) > 1 else "estado"
+        if acc not in ("estado", "activar", "desactivar"):
+            E.decir("uso: e14.py arranque estado | activar | desactivar [--crear-tarea-real]")
+            return 2
+        r = OP.arranque_al_iniciar_sesion(acc, sys.executable, str(Path(__file__).resolve()), argv)
+        if acc != "estado" and r.get("ejecutada") and r.get("codigo") == 0:
+            OP.anotar(_registros(), "arranque_al_iniciar_sesion", accion=acc)
+        print(json.dumps(r, ensure_ascii=False, indent=1))
+        return 0 if not r.get("ejecutada") or r.get("codigo") == 0 or acc == "estado" else 1
+    if cmd == "paradas":
+        reg = _registros()
+        nueva = OP.revisar_parada_anterior(reg) if not e14_en_marcha() else None
+        print(json.dumps({"nueva_parada_inesperada": nueva, **OP.resumen(reg, 20)}, ensure_ascii=False, indent=1))
+        return 0
     if cmd == "situacion":
         print(json.dumps(situacion(), ensure_ascii=False))
         return 0

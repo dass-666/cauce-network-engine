@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import io
+import hashlib
 import json
 import os
 import secrets
@@ -31,6 +32,9 @@ import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import identidad_proceso as IP  # noqa: E402  (E31.3: identidad segura antes de terminar procesos)
 
 AQUI = Path(__file__).resolve().parent
 NE_REPO = AQUI.parent.parent
@@ -241,14 +245,27 @@ def http(url: str, metodo: str = "GET", cuerpo=None, token: str | None = None, t
         return None, None
 
 
+DESPLAZAMIENTO_MAX = 500   # debe coincidir con scripts/distribucion/puertos.py (lo comprueba una prueba)
+
+
+class DesplazamientoInvalido(SystemExit):
+    """E31.1: un desplazamiento fuera de rango ya NO se convierte en 0 en silencio (con +600 los motores se habrían
+    ido a los puertos base sin avisar). Impide el arranque con un mensaje claro."""
+
+
 def desplazamiento_puertos() -> int:
     """CAUCE_LAB_DESPLAZAMIENTO_PUERTOS (0–500): segundo laboratorio en el mismo equipo, p. ej. una prueba larga mientras
-    se trabaja en otro. Por omisión 0 (puertos de versiones.json)."""
+    se trabaja en otro. Por omisión 0 (puertos de versiones.json). Un valor que no sea un entero de 0 a 500 detiene
+    el arranque."""
+    crudo = os.environ.get("CAUCE_LAB_DESPLAZAMIENTO_PUERTOS", "0") or "0"
     try:
-        v = int(os.environ.get("CAUCE_LAB_DESPLAZAMIENTO_PUERTOS", "0") or 0)
+        v = int(crudo)
     except ValueError:
-        return 0
-    return v if 0 <= v <= 500 else 0
+        raise DesplazamientoInvalido(f"ERROR: CAUCE_LAB_DESPLAZAMIENTO_PUERTOS={crudo!r} no es un entero. No se arranca.")
+    if not 0 <= v <= DESPLAZAMIENTO_MAX:
+        raise DesplazamientoInvalido(f"ERROR: CAUCE_LAB_DESPLAZAMIENTO_PUERTOS={v} fuera de 0–{DESPLAZAMIENTO_MAX}. "
+                                     "No se arranca (antes se usaba 0 en silencio).")
+    return v
 
 
 # Etiquetas y credenciales que crea el propio laboratorio (pasos 09b y 14). Nunca se toca nada que no empiece así.
@@ -312,6 +329,59 @@ def entorno_limpio(extra: dict[str, str]) -> dict[str, str]:
     env.update(extra)
     env["PYTHONIOENCODING"] = "utf-8"
     return env
+
+
+# E30 · T2: comprobar que Chromium ARRANCA (no basta con que exista un archivo). Se ejecuta con el Python de Forms y
+# el mismo PLAYWRIGHT_BROWSERS_PATH que usará Forms al trabajar; abre una página local sin red y lee su título.
+_SONDA_CHROMIUM = r"""
+import os, sys
+from playwright.sync_api import sync_playwright
+exe = os.environ.get("CAUCE_BROWSER_PATH") or None
+with sync_playwright() as p:
+    b = p.chromium.launch(headless=True, executable_path=exe)
+    try:
+        pg = b.new_page()
+        pg.set_content("<title>cauce-sonda-chromium</title><p>ok</p>")
+        t = pg.title()
+        print("VERSION=" + b.version)
+    finally:
+        b.close()
+sys.exit(0 if t == "cauce-sonda-chromium" else 3)
+"""
+
+
+class FuenteIncompatible(RuntimeError):
+    """E30 · T12: una fuente de instalación (carpeta local o descarga) no corresponde al commit fijado."""
+
+
+# E30 · T12: archivos sin los que un componente está incompleto (una descarga cortada o una carpeta equivocada)
+ESENCIALES = {"monitor": ("requirements.txt", "monitoreo/__init__.py", "monitoreo/version.py", "monitoreo/app.py"),
+              "forms": ("requirements.txt", "cauce_form_connector/__init__.py", "cauce_form_connector/web/app.py")}
+
+
+def _exigir_completo(nombre: str, carpeta: Path) -> None:
+    falta = [f for f in ESENCIALES.get(nombre, ()) if not (carpeta / f).is_file()]
+    if falta:
+        raise FuenteIncompatible(f"{nombre} está incompleto (faltan {', '.join(falta)}): no se instala")
+
+
+class NavegadorNoFunciona(RuntimeError):
+    """Chromium de Forms requerido y ausente o incapaz de arrancar: la instalación NO puede darse por buena."""
+
+
+def verificar_chromium(py: str, env: dict[str, str], limite_s: float = 120.0) -> dict:
+    """Arranca Chromium sin ventana con el Python de Forms y su entorno real. Devuelve {"ok", "version"|"error"}.
+    Nunca toca la red: la página se crea en memoria."""
+    try:
+        r = subprocess.run([py, "-c", _SONDA_CHROMIUM], env=env, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=limite_s)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"[:300]}
+    ver = next((ln.split("=", 1)[1].strip() for ln in r.stdout.splitlines() if ln.startswith("VERSION=")), None)
+    if r.returncode == 0 and ver:
+        return {"ok": True, "version": ver}
+    err = (r.stderr or r.stdout).strip().splitlines()
+    return {"ok": False, "error": (err[-1] if err else f"código {r.returncode}")[:300]}
 
 
 class Lab:
@@ -388,28 +458,51 @@ class Lab:
         if fuente_local:
             src = Path(fuente_local)
             commit = subprocess.run(["git", "-C", str(src), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+            # E30 · T12: una fuente local debe estar EXACTAMENTE en el commit fijado y sin cambios sin confirmar
+            if commit != v["commit"] and os.environ.get("CAUCE_LAB_ACEPTAR_COMMIT_DISTINTO") != "1":
+                raise FuenteIncompatible(f"la fuente local de {nombre} está en {commit[:12] or 'una carpeta sin git'} y la "
+                                         f"combinación fija {v['commit'][:12]}: no se instala")
+            sucio = subprocess.run(["git", "-C", str(src), "status", "--porcelain", "--untracked-files=no"],
+                                   capture_output=True, text=True).stdout.strip()
+            if sucio and os.environ.get("CAUCE_LAB_ACEPTAR_COMMIT_DISTINTO") != "1":
+                raise FuenteIncompatible(f"la fuente local de {nombre} tiene cambios sin confirmar: no se instala")
             shutil.copytree(src, destino, ignore=shutil.ignore_patterns(".git", ".venv", "node_modules", "data", "logs",
                                                                          "__pycache__", "reports", ".browsers"))
+            _exigir_completo(nombre, destino)
             return commit or "copia local"
         url = f"https://codeload.github.com/{v['repo']}/zip/{v['commit']}"
         decir(f"  Descargando {nombre} {v['commit'][:7]} …")
         with urllib.request.urlopen(url, timeout=120) as r:            # repositorio público, commit exacto
             z = zipfile.ZipFile(io.BytesIO(r.read()))
         raiz = z.namelist()[0].split("/")[0]
+        # E30 · T12: codeload nombra la carpeta «<repo>-<commit completo>»; si no casa, no es el commit pedido
+        if not raiz.endswith(v["commit"]):
+            raise FuenteIncompatible(f"la descarga de {nombre} no corresponde al commit fijado {v['commit'][:12]} ({raiz})")
+        if any(n.startswith("/") or ".." in Path(n).parts for n in z.namelist()):
+            raise FuenteIncompatible(f"la descarga de {nombre} trae rutas no admitidas")
         tmp = destino.with_name(destino.name + ".tmp")
         if tmp.exists():
             shutil.rmtree(tmp)
         z.extractall(tmp)
         (tmp / raiz).rename(destino)
         shutil.rmtree(tmp, ignore_errors=True)
+        _exigir_completo(nombre, destino)
         return v["commit"]
 
     def _venv(self, cual: str, requisitos: str) -> None:
+        """E30 · T5: si el componente trae ``requirements.lock`` (versiones exactas, las mismas que prueba su CI), se
+        instala ese; si no, ``requisitos``. Se anota cuál se usó y su huella, para saber qué versiones hay instaladas."""
         carpeta = self.d / cual
-        decir(f"  Entorno de Python para {cual} (puede tardar unos minutos) …")
+        archivo = carpeta / "requirements.lock"
+        if not archivo.exists():
+            archivo = carpeta / requisitos
+        decir(f"  Entorno de Python para {cual} con {archivo.name} (puede tardar unos minutos) …")
         subprocess.run([sys.executable, "-m", "venv", str(carpeta / ".venv")], check=True)
         subprocess.run([self.py(cual), "-m", "pip", "install", "-q", "--disable-pip-version-check", "-r",
-                        str(carpeta / requisitos)], check=True)
+                        str(archivo)], check=True)
+        self.estado.setdefault("requisitos", {})[cual] = {
+            "archivo": archivo.name, "sha256": hashlib.sha256(archivo.read_bytes()).hexdigest(),
+            "exactas": archivo.name == "requirements.lock"}
 
     def instalar(self, sin_venv: bool, sin_forms: bool, navegador_forms: bool, fuentes: dict[str, str]) -> dict:
         """E5: si ya había una instalación, se aparta en .anterior y se restaura si la nueva falla a medias."""
@@ -487,15 +580,32 @@ class Lab:
             if not sin_venv:
                 self._venv("forms", "requirements.txt")
                 if navegador_forms:
-                    # Chromium dentro de la carpeta del laboratorio, no en la caché global de Playwright del usuario.
-                    r = subprocess.run([self.py("forms"), "-m", "playwright", "install", "chromium"], check=False,
-                                       env=entorno_limpio({"PLAYWRIGHT_BROWSERS_PATH": str(self.navegadores)}))
-                    self.estado["navegador_forms"] = r.returncode == 0
+                    self.estado["navegador_forms"] = self._navegador_forms()
         self.estado.update({"instalado": ahora(), "commits": commits, "forms": not sin_forms})
         self.estado.pop("instalacion_en_curso", None)
         self.estado.setdefault("monitor_admin", secrets.token_urlsafe(14))      # solo laboratorio, datos ficticios
         self.guardar()
         return self.resultado("instalacion", {"ok": True, "commits": commits})
+
+    def _navegador_forms(self) -> dict:
+        """E30 · T2: instala Chromium para Forms y comprueba que ARRANCA en el contexto en que Forms lo usará. Si no,
+        lanza NavegadorNoFunciona: `instalar` restaura la instalación anterior y devuelve error (antes se anotaba
+        `navegador_forms: false` y la instalación decía PASA)."""
+        env = entorno_limpio({"PLAYWRIGHT_BROWSERS_PATH": str(self.navegadores)})
+        if os.environ.get("CAUCE_LAB_BROWSER_PATH"):           # solo pruebas automáticas: un Chromium ya instalado
+            env["CAUCE_BROWSER_PATH"] = os.environ["CAUCE_LAB_BROWSER_PATH"]
+            decir(f"  Chromium de Forms: se usa el indicado por CAUCE_LAB_BROWSER_PATH (pruebas automáticas)")
+        else:
+            # Chromium dentro de la carpeta del laboratorio, no en la caché global de Playwright del usuario.
+            r = subprocess.run([self.py("forms"), "-m", "playwright", "install", "chromium"], check=False, env=env)
+            if r.returncode != 0:
+                raise NavegadorNoFunciona(f"Forms quedó sin navegador: «playwright install chromium» terminó con código "
+                                          f"{r.returncode} (¿sin conexión o descarga bloqueada?)")
+        v = verificar_chromium(self.py("forms"), env)
+        if not v["ok"]:
+            raise NavegadorNoFunciona(f"Forms quedó sin navegador: Chromium no arranca ({v.get('error')})")
+        decir(f"  Chromium de Forms comprobado: arranca y abre una página (versión {v['version']})")
+        return {"ok": True, "version": v["version"], "comprobado": ahora()}
 
     def desactualizado(self) -> list[str]:
         """Motivos por los que la copia instalada no corresponde a este paquete (vacío = al día). Sin estado.json:
@@ -524,6 +634,11 @@ class Lab:
                 motivos.append(f"{nombre} instalado {c[nombre][:7]} y el fijado es {fijado[:7]}")
         if not (self.ne / "cauce").exists():
             motivos.append("falta la copia de Network Engine")
+        # E30 · T2: Chromium de Forms se considera instalado solo si se COMPROBÓ que arranca (las instalaciones
+        # anteriores anotaban solo el código de la descarga)
+        nf = self.estado.get("navegador_forms")
+        if self.estado.get("forms", True) and nf is not None and not (isinstance(nf, dict) and nf.get("ok")):
+            motivos.append("Chromium de Forms sin comprobar o que no arranca")
         return motivos
 
     # -------------------------------------------------------------------- comprobaciones
@@ -589,6 +704,11 @@ class Lab:
         kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | 0x08000000} if WINDOWS else {"start_new_session": True}
         pr = subprocess.Popen(args, cwd=str(cwd), env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **kw)
         self.estado.setdefault("pids", {})[nombre] = pr.pid
+        ident = IP.identidad(pr.pid)                 # E31.3: identidad al nacer; `detener` solo termina lo que la repite
+        if ident:
+            self.estado.setdefault("identidades", {})[nombre] = ident
+        else:
+            self.estado.setdefault("identidades", {}).pop(nombre, None)
         self.guardar()
         return pr.pid
 
@@ -867,30 +987,28 @@ class Lab:
         for nombre, pid in list((self.estado.get("pids") or {}).items()):
             if solo and nombre != solo:
                 continue
-            cl = self._cmdline(pid)
             marcas = {"network_engine": "cauce", "monitor": "monitoreo", "forms": "cauce_form_connector"}
-            if not cl or marcas[nombre] not in cl:
-                hechos[nombre] = "ya no estaba en marcha"          # PID reutilizado o terminado: no se toca
+            # E31.3: nada se termina sin demostrar su identidad (hora de creación, ejecutable y órdenes registrados al
+            # arrancar; sin registro, marca + carpeta de esta instalación + que no haya nacido después del estado).
+            try:
+                ref = (self.d / "estado.json").stat().st_mtime
+            except OSError:
+                ref = None
+            r = IP.terminar(pid, registro=(self.estado.get("identidades") or {}).get(nombre), raices=(self.d,),
+                            marcas=(marcas[nombre],), referencia=ref)
+            if not r["terminado"] and not r.get("ausente"):
+                hechos[nombre] = "NO se terminó: " + r["motivo"]
+                continue                       # se conserva su PID en el estado: lo decide una persona
+            if r.get("ausente"):
+                hechos[nombre] = "ya no estaba en marcha"
             else:
-                if WINDOWS:
-                    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
-                else:
-                    import signal
-                    try:
-                        os.killpg(pid, signal.SIGTERM)
-                    except OSError:
-                        pass
                 puerto = self.p[nombre]
                 t0 = time.time()
                 while not puerto_libre(puerto) and time.time() - t0 < 15:       # espera a que suelte el puerto
                     time.sleep(0.3)
-                if not puerto_libre(puerto) and not WINDOWS:
-                    try:
-                        os.killpg(pid, 9)
-                    except OSError:
-                        pass
                 hechos[nombre] = "detenido" if puerto_libre(puerto) else "no soltó el puerto"
             self.estado["pids"].pop(nombre, None)
+            (self.estado.get("identidades") or {}).pop(nombre, None)
         self.guardar()
         return hechos
 
@@ -910,7 +1028,9 @@ class Lab:
         item("git", shutil.which("git") is not None,
              "presente" if shutil.which("git") else "no está: hace falta para «git pull»; la instalación no lo necesita",
              bloqueante=False)
-        base = self.d if self.d.exists() else self.d.parent
+        base = self.d
+        while not base.exists() and base != base.parent:     # E30: carpeta nueva y anidada → el primer antecesor que exista
+            base = base.parent
         try:
             libre_gb = shutil.disk_usage(base).free / 1e9
         except OSError:

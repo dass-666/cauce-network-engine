@@ -36,6 +36,8 @@ os.environ.setdefault("CAUCE_E10_RESPALDOS", str(_home / "cauce-lab-e13-respaldo
 
 sys.path.insert(0, str(RAIZ / "scripts" / "e10"))
 import e10 as E  # noqa: E402
+sys.path.insert(0, str(RAIZ / "scripts" / "laboratorio_integrado"))
+import identidad_proceso as IP  # noqa: E402  (E31.3)
 C = E.C
 
 PUERTO_PORTAL = 8870 + E.DESPLAZAMIENTO
@@ -102,17 +104,14 @@ def detener_portal() -> str:
     try:
         pid = int(f.read_text().strip())
     except ValueError:
-        f.unlink(missing_ok=True)
+        IP.olvidar(f)
         return "pid ilegible: borrado"
-    if E.WINDOWS:
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
-    else:
-        try:
-            os.kill(pid, 15)
-        except OSError:
-            pass
-    f.unlink(missing_ok=True)
-    return f"portal de demostración detenido (PID {pid})"
+    # E31.3: solo se termina si se demuestra que ES el portal de esta instalación (identidad registrada al lanzarlo)
+    r = IP.terminar(pid, archivo_pid=f, raices=(E.e10_lab(), RAIZ), marcas=("portal_e10",))
+    if not r["terminado"] and not r.get("ausente"):
+        return f"portal de demostración NO detenido (PID {pid}): {r['motivo']}"
+    IP.olvidar(f)
+    return f"portal de demostración detenido (PID {pid})" if r["terminado"] else f"portal de demostración: el PID {pid} ya no era suyo ({r['motivo']}); no se tocó"
 
 
 def url_forms(espera_s: float = 15.0) -> str:
@@ -160,6 +159,7 @@ def demo(abrir: bool = True) -> int:
                           "--registro", str(lab / "informes" / "portal_recepciones.jsonl")], cwd=str(lab / "forms"), stdout=log, stderr=log,
                          creationflags=flags, start_new_session=not E.WINDOWS)
     _pid_portal().write_text(str(p.pid))
+    IP.registrar(_pid_portal(), p.pid)          # E31.3: identidad al nacer
     for _ in range(40):
         if C.puerto_ocupado(PUERTO_PORTAL):
             break
