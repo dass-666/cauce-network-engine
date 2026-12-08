@@ -98,7 +98,7 @@ def _cmd_windows(pid: int) -> str | None:
                   ["wmic", "process", "where", f"ProcessId={int(pid)}", "get", "CommandLine", "/value"]):
         try:
             r = subprocess.run(orden, capture_output=True, text=True, timeout=30)
-        except (OSError, subprocess.SubprocessError):
+        except Exception:  # noqa: BLE001 - sin poder leerlo, la identidad queda incompleta y NO se termina nada por ella
             continue
         txt = (r.stdout or "").strip()
         if r.returncode == 0 and txt:
@@ -182,7 +182,7 @@ def registrar(archivo_pid: Path, pid: int) -> bool:
             return False
         _archivo_id(Path(archivo_pid)).write_text(json.dumps(ident, ensure_ascii=False), "utf-8")
         return True
-    except OSError:
+    except Exception:  # noqa: BLE001 - registrar nunca debe impedir arrancar; sin registro, terminar exige MÁS pruebas
         return False
 
 
