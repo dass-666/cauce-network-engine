@@ -100,7 +100,9 @@ class PublicadorAutorizacionTest(unittest.TestCase):
         OP.fijar_publicador(self.ne, True, "Diego", "prueba", self.reg)
         proc = mock.Mock(pid=4242)
         proc.poll.return_value = None
-        with mock.patch.object(m.subprocess, "Popen", return_value=proc) as popen, mock.patch.object(m.time, "sleep"):
+        # E31.3: registrar la identidad del publicador lee su línea de órdenes con subprocess (en Windows); aquí no se prueba eso
+        with mock.patch.object(m.subprocess, "Popen", return_value=proc) as popen, mock.patch.object(m.time, "sleep"), \
+                mock.patch.object(m.IP, "registrar", return_value=True):
             msg = m.iniciar_publicador_nodos()
         popen.assert_called_once()
         self.assertIn("--exigir-autorizacion", popen.call_args.args[0])
