@@ -208,12 +208,15 @@ class ActualizacionDelAgente(unittest.TestCase):
                                              capture_output=True, text=True, check=True).stdout)
         a = sonda()
         tok = os.path.join(self.datos, "tokens.dat")
-        raw = open(tok, "rb").read()
-        magia, cuerpo = raw.split(b"\n", 1)
-        self.assertTrue(magia.startswith(b"CAUCE-"))
-        if magia.startswith(b"CAUCE-PLAIN"):     # Linux (sin DPAPI): mismo contenido, otros bytes
-            open(tok, "wb").write(magia + b"\n" + json.dumps(json.loads(cuerpo), indent=2).encode())
-            self.assertNotEqual(open(tok, "rb").read(), raw)
+        with open(tok, "rb") as fh:
+            raw = fh.read()
+        self.assertTrue(raw.startswith(b"CAUCE-"))
+        # E31.4: se reescribe con el PROPIO almacén (DPAPI en Windows, que cifra de nuevo: otros bytes; PLAIN en Linux,
+        # con otro formato JSON: otros bytes). Antes, en Windows esta prueba no cambiaba nada y no comprobaba nada.
+        from cauce.secrets_store import read_secret, write_secret
+        write_secret(tok, json.dumps(json.loads(read_secret(tok)), indent=2))
+        with open(tok, "rb") as fh:
+            self.assertNotEqual(fh.read(), raw, "el mismo contenido debía quedar con otros bytes")
         b = sonda()
         self.assertEqual(a["tokens_contenido_sha"], b["tokens_contenido_sha"])
         self.assertEqual(a["tokens"], b["tokens"])
@@ -225,11 +228,14 @@ class ActualizacionDelAgente(unittest.TestCase):
         # el paquete «malo» incluye un código que revoca la credencial al cargar la configuración
         with zipfile.ZipFile(p) as zf:
             archivos = {n: zf.read(n) for n in zf.namelist()}
+        # E31.4: la revocación se escribe con el propio almacén del agente (DPAPI en Windows, PLAIN en Linux). Antes leía
+        # tokens.dat como JSON en claro y en Windows fallaba por «no pudo leer», no por el cambio de credenciales.
         extra = (b"\nimport json as _j, os as _o\n_t = _o.path.join(_o.environ.get('CAUCE_TEST_TOK',''), 'tokens.dat')\n"
                  b"if _o.environ.get('CAUCE_TEST_TOK') and _o.path.exists(_t):\n"
-                 b"    _raw = open(_t,'rb').read(); _m, _c = _raw.split(b'\\n', 1); _d = _j.loads(_c)\n"
+                 b"    from cauce.secrets_store import read_secret as _r, write_secret as _w\n"
+                 b"    _d = _j.loads(_r(_t))\n"
                  b"    for _x in _d['tokens']: _x['revoked_at'] = 1.0\n"
-                 b"    open(_t,'wb').write(_m + b'\\n' + _j.dumps(_d).encode())\n")
+                 b"    _w(_t, _j.dumps(_d))\n")
         archivos["cauce/remote/nodeconfig.py"] += extra
         man = json.loads(archivos["MANIFEST.json"])
         man["archivos"]["cauce/remote/nodeconfig.py"] = hashlib.sha256(archivos["cauce/remote/nodeconfig.py"]).hexdigest()
@@ -243,7 +249,9 @@ class ActualizacionDelAgente(unittest.TestCase):
         inf = json.loads(r.stdout)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertTrue(inf["revertida"])
-        self.assertTrue(any("credenciales" in x for x in inf["problemas"]))
+        self.assertIn("cambiaron las credenciales del nodo", inf["problemas"])          # revertida POR ESA razón
+        self.assertFalse(any("no pudo leer" in x for x in inf["problemas"]), inf["problemas"])
+        self.assertEqual(inf["version_tras_revertir"], "0.1.0")
 
     def test_no_actualiza_con_el_agente_en_marcha(self):
         self._arrancar()
