@@ -194,12 +194,27 @@ def olvidar(archivo_pid: Path) -> None:
             pass
 
 
+def _registro_valido(d) -> bool:
+    return isinstance(d, dict) and isinstance(d.get("creacion"), (int, float)) and bool(d.get("pid"))
+
+
 def leer_registro(archivo_pid: Path) -> dict | None:
     try:
-        d = json.loads(_archivo_id(Path(archivo_pid)).read_text("utf-8"))
-        return d if isinstance(d, dict) and isinstance(d.get("creacion"), (int, float)) and d.get("pid") else None
+        d = json.loads(_archivo_id(Path(archivo_pid)).read_text("utf-8-sig"))
+        return d if _registro_valido(d) else None
     except (OSError, ValueError):
         return None
+
+
+def registro_ilegible(archivo_pid: Path) -> bool:
+    """E31.4: hay un registro de identidad (.id) pero no se puede leer o no tiene la forma esperada. Es una DUDA: quien
+    termina no debe caer al modo «sin registro» (que se conforma con marca + carpeta + antigüedad)."""
+    f = _archivo_id(Path(archivo_pid))
+    try:
+        existe = f.exists()
+    except OSError:
+        return True
+    return existe and leer_registro(archivo_pid) is None
 
 
 # ------------------------------------------------------------------------------------------------ comprobación
@@ -215,6 +230,8 @@ def comprobar(pid: int, *, registro: dict | None = None, raices=(), marcas=(), r
     ahora = actual or identidad(pid)
     if not ahora:
         return False, "no existe o no se puede leer (no se toca)"
+    if registro is not None and not _registro_valido(registro):   # E31.4: registro presente pero mal formado = duda
+        return False, "el registro de identidad no es válido: no se puede demostrar"
     if registro:
         if int(registro.get("pid", -1)) != int(pid):
             return False, "el registro es de otro PID"
@@ -341,7 +358,10 @@ def terminar(pid: int, *, archivo_pid: Path | None = None, registro: dict | None
     if pid == os.getpid():                              # quien llama no es el proceso que se quería detener
         return {"terminado": False, "motivo": "es el propio proceso que ejecuta esta orden: no se toca", "pid": pid, "ausente": True}
     if archivo_pid is not None:
-        registro = registro or leer_registro(archivo_pid)
+        if registro is None and registro_ilegible(archivo_pid):     # E31.4: ante la duda, no se toca
+            return {"terminado": False, "pid": pid,
+                    "motivo": "hay un registro de identidad pero no se puede leer: no se puede demostrar; no se toca"}
+        registro = registro if registro is not None else leer_registro(archivo_pid)
         if referencia is None:
             try:
                 referencia = Path(archivo_pid).stat().st_mtime

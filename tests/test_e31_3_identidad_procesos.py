@@ -261,5 +261,52 @@ class CincoRutasTest(Base):
         self.assertTrue(vivo(ajeno))
 
 
+class RegistroIlegibleTest(CincoRutasTest):
+    """E31.4 (señuelos sobre la candidata instalada): un registro .id PRESENTE pero ilegible o mal formado se trataba como
+    «sin registro», y un impostor con la marca y la carpeta de la instalación, anterior al archivo de PID, se terminaba.
+    Un registro ilegible es una duda: no se toca nada. Un registro válido escrito con BOM se sigue leyendo."""
+
+    MARCAS = {"portal_propio": "portal_e10", "portal_citas": "portal_reservas",
+              "publicador": "nodos_remotos_publicador", "vigia": "operacion_e14"}
+
+    def _comprobar(self, nombre: str):
+        impostor = self.senuelo(DORMIR + f"  # {self.MARCAS[nombre]} {self.d}")
+        f, detener = self._ruta(nombre)
+        f.write_text(str(impostor.pid))
+        for contenido in (b"\xef\xbb\xbf{no es json", b"{}", b'{"pid": 0, "creacion": "ayer"}', b"\x00\x01"):
+            IP._archivo_id(f).write_bytes(contenido)
+            r = IP.terminar(impostor.pid, archivo_pid=f, raices=(self.d,), marcas=(self.MARCAS[nombre],))
+            self.assertFalse(r["terminado"], (nombre, contenido, r))
+            detener()
+            self.assertTrue(vivo(impostor), f"{nombre}: terminó un impostor con registro ilegible {contenido!r}")
+            f.write_text(str(impostor.pid))           # la ruta puede haber conservado o limpiado sus archivos
+        # registro válido con BOM y de OTRO proceso (hora de creación distinta): se lee y se rechaza por PID reutilizado
+        reg = dict(IP.identidad(impostor.pid), creacion=IP.identidad(impostor.pid)["creacion"] - 3600)
+        IP._archivo_id(f).write_bytes(b"\xef\xbb\xbf" + __import__("json").dumps(reg).encode("utf-8"))
+        self.assertIn("PID reutilizado", IP.terminar(impostor.pid, archivo_pid=f)["motivo"])
+        detener()
+        self.assertTrue(vivo(impostor), f"{nombre}: terminó un impostor con registro de otro proceso")
+        # registro válido con BOM del propio proceso: se termina
+        f.write_text(str(impostor.pid))
+        IP._archivo_id(f).write_bytes(b"\xef\xbb\xbf" + __import__("json").dumps(IP.identidad(impostor.pid)).encode("utf-8"))
+        detener()
+        impostor.wait(timeout=20)
+        self.assertFalse(vivo(impostor), f"{nombre}: no terminó su proceso con un registro válido escrito con BOM")
+
+    def test_motores_de_lab_detener(self):
+        impostor = self.senuelo(DORMIR + f"  # monitoreo {self.d}")
+        lab_obj = object.__new__(L.Lab)
+        lab_obj.d = self.d
+        lab_obj.p = {"monitor": 1, "forms": 1, "network_engine": 1}
+        lab_obj.guardar = lambda: None
+        lab_obj.puesto_aislado = lambda: False
+        (self.d / "estado.json").write_text("{}")      # referencia posterior al impostor
+        for malo in ({}, {"pid": impostor.pid}, "texto", {"pid": impostor.pid, "creacion": "ayer"}):
+            lab_obj.estado = {"pids": {"monitor": impostor.pid}, "identidades": {"monitor": malo}}
+            hechos = lab_obj.detener(forzar=True)
+            self.assertTrue(vivo(impostor), f"lab.detener terminó un impostor con identidad mal formada {malo!r}")
+            self.assertTrue(str(hechos["monitor"]).startswith("NO se terminó"), hechos)
+
+
 if __name__ == "__main__":
     unittest.main()
