@@ -33,6 +33,9 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import identidad_proceso as IP  # noqa: E402  (E31.3: identidad segura antes de terminar procesos)
+
 AQUI = Path(__file__).resolve().parent
 NE_REPO = AQUI.parent.parent
 
@@ -701,6 +704,11 @@ class Lab:
         kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | 0x08000000} if WINDOWS else {"start_new_session": True}
         pr = subprocess.Popen(args, cwd=str(cwd), env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **kw)
         self.estado.setdefault("pids", {})[nombre] = pr.pid
+        ident = IP.identidad(pr.pid)                 # E31.3: identidad al nacer; `detener` solo termina lo que la repite
+        if ident:
+            self.estado.setdefault("identidades", {})[nombre] = ident
+        else:
+            self.estado.setdefault("identidades", {}).pop(nombre, None)
         self.guardar()
         return pr.pid
 
@@ -979,30 +987,28 @@ class Lab:
         for nombre, pid in list((self.estado.get("pids") or {}).items()):
             if solo and nombre != solo:
                 continue
-            cl = self._cmdline(pid)
             marcas = {"network_engine": "cauce", "monitor": "monitoreo", "forms": "cauce_form_connector"}
-            if not cl or marcas[nombre] not in cl:
-                hechos[nombre] = "ya no estaba en marcha"          # PID reutilizado o terminado: no se toca
+            # E31.3: nada se termina sin demostrar su identidad (hora de creación, ejecutable y órdenes registrados al
+            # arrancar; sin registro, marca + carpeta de esta instalación + que no haya nacido después del estado).
+            try:
+                ref = (self.d / "estado.json").stat().st_mtime
+            except OSError:
+                ref = None
+            r = IP.terminar(pid, registro=(self.estado.get("identidades") or {}).get(nombre), raices=(self.d,),
+                            marcas=(marcas[nombre],), referencia=ref)
+            if not r["terminado"] and not r.get("ausente"):
+                hechos[nombre] = "NO se terminó: " + r["motivo"]
+                continue                       # se conserva su PID en el estado: lo decide una persona
+            if r.get("ausente"):
+                hechos[nombre] = "ya no estaba en marcha"
             else:
-                if WINDOWS:
-                    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
-                else:
-                    import signal
-                    try:
-                        os.killpg(pid, signal.SIGTERM)
-                    except OSError:
-                        pass
                 puerto = self.p[nombre]
                 t0 = time.time()
                 while not puerto_libre(puerto) and time.time() - t0 < 15:       # espera a que suelte el puerto
                     time.sleep(0.3)
-                if not puerto_libre(puerto) and not WINDOWS:
-                    try:
-                        os.killpg(pid, 9)
-                    except OSError:
-                        pass
                 hechos[nombre] = "detenido" if puerto_libre(puerto) else "no soltó el puerto"
             self.estado["pids"].pop(nombre, None)
+            (self.estado.get("identidades") or {}).pop(nombre, None)
         self.guardar()
         return hechos
 

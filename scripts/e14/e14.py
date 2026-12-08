@@ -51,6 +51,7 @@ sys.path.insert(0, str(RAIZ / "scripts" / "laboratorio_integrado"))
 import e13 as T  # noqa: E402  (fija E10 con las variables de arriba; aquí solo se añade lo de E14)
 import puesto_aislado as PA  # noqa: E402
 sys.path.insert(0, str(AQUI))
+import identidad_proceso as IP  # noqa: E402  (E31.3: identidad segura antes de terminar procesos)
 import operacion_e14 as OP  # noqa: E402  (E30: autorización del publicador y registro de paradas)
 
 E, C = T.E, T.C
@@ -271,6 +272,7 @@ def iniciar(abrir: bool = True, real: bool = False) -> int:
                          cwd=str(lab / "forms"), stdout=log, stderr=log, creationflags=0x00000200 | 0x08000000 if E.WINDOWS else 0,
                          start_new_session=not E.WINDOWS)
     T._pid_portal().write_text(str(p.pid))
+    IP.registrar(T._pid_portal(), p.pid)            # E31.3: identidad al nacer
     for _ in range(40):
         if C.puerto_ocupado(T.PUERTO_PORTAL):
             break
@@ -510,6 +512,7 @@ def iniciar_publicador_nodos() -> str:
                               "--exigir-autorizacion"], cwd=str(RAIZ),
                              stdout=log, stderr=log, creationflags=0x00000200 | 0x08000000 if E.WINDOWS else 0,
                              start_new_session=not E.WINDOWS)
+    IP.registrar(pidf, p.pid)                       # E31.3: identidad al nacer
     time.sleep(3.0)
     if p.poll() is not None:
         return (f"AVISO nodos remotos: el publicador terminó al arrancar (código {p.returncode}; ver informes/"
@@ -523,16 +526,13 @@ def detener_publicador_nodos() -> str:
         pid = int(pidf.read_text().strip())
     except (OSError, ValueError):
         return "nodos remotos: sin publicador"
-    if _pid_vivo(pid):
-        if E.WINDOWS:
-            subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
-        else:
-            os.kill(pid, 15)
-    try:
-        pidf.unlink()
-    except OSError:
-        pass
-    return f"nodos remotos: publicador detenido (PID {pid})"
+    # E31.3: solo se termina si se demuestra que ES el publicador de esta instalación
+    r = IP.terminar(pid, archivo_pid=pidf, raices=(E.e10_lab(), RAIZ), marcas=("nodos_remotos_publicador",))
+    if not r["terminado"] and not r.get("ausente"):
+        return f"nodos remotos: publicador NO detenido (PID {pid}): {r['motivo']}"
+    IP.olvidar(pidf)
+    return f"nodos remotos: publicador detenido (PID {pid})" if r["terminado"] else \
+        f"nodos remotos: el PID {pid} ya no era el publicador ({r['motivo']}); no se tocó"
 
 
 # ------------------------------------------------------------------ E15 · portal propio de citas
@@ -571,6 +571,7 @@ def iniciar_portal_citas() -> str | None:
                           "--datos", str(d / "estado.json")], cwd=str(lab / "monitor"), env=env, stdout=log, stderr=log,
                          creationflags=0x00000200 | 0x08000000 if E.WINDOWS else 0, start_new_session=not E.WINDOWS)
     (lab / "portal_citas.pid").write_text(str(p.pid))
+    IP.registrar(lab / "portal_citas.pid", p.pid)   # E31.3
     for _ in range(40):
         if C.puerto_ocupado(PUERTO_CITAS):
             return None
@@ -585,17 +586,14 @@ def detener_portal_citas() -> str:
     try:
         pid = int(f.read_text().strip())
     except ValueError:
-        f.unlink(missing_ok=True)
+        IP.olvidar(f)
         return "pid del portal de citas ilegible: borrado"
-    if E.WINDOWS:
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
-    else:
-        try:
-            os.kill(pid, 15)
-        except OSError:
-            pass
-    f.unlink(missing_ok=True)
-    return f"portal de citas detenido (PID {pid})"
+    # E31.3: solo se termina si se demuestra que ES el portal de citas de esta instalación
+    r = IP.terminar(pid, archivo_pid=f, raices=(E.e10_lab(), RAIZ), marcas=("portal_reservas",))
+    if not r["terminado"] and not r.get("ausente"):
+        return f"portal de citas NO detenido (PID {pid}): {r['motivo']}"
+    IP.olvidar(f)
+    return f"portal de citas detenido (PID {pid})" if r["terminado"] else f"portal de citas: el PID {pid} ya no era suyo ({r['motivo']}); no se tocó"
 
 
 def situacion() -> dict:

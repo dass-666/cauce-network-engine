@@ -34,6 +34,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "laboratorio_integrado"))
+import identidad_proceso as IP  # noqa: E402  (E31.3: identidad segura antes de terminar procesos)
+
 ESQUEMA_AUT = "cauce.e30.publicador/1"
 ARCHIVO_AUT = "publicador_nodos.json"
 ARCHIVO_PARADAS = "paradas.jsonl"
@@ -294,24 +297,23 @@ def lanzar_vigia(registros: Path, id_arranque: str, procesos: dict[str, int], lo
     p = subprocess.Popen(args, stdout=out, stderr=out, creationflags=0x00000200 | 0x08000000 if WINDOWS else 0,
                          start_new_session=not WINDOWS)
     (registros / "vigia.pid").write_text(str(p.pid))
+    IP.registrar(registros / "vigia.pid", p.pid)            # E31.3: identidad al nacer
     return p.pid
 
 
 def detener_vigia(registros: Path) -> None:
+    """E31.3: el vigía solo se termina si se demuestra que ES el vigía de esta instalación; ante la duda no se toca."""
     f = registros / "vigia.pid"
     try:
         pid = int(f.read_text().strip())
     except (OSError, ValueError):
         return
-    if pid_vivo(pid):
-        if WINDOWS:
-            subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
-        else:
-            try:
-                os.kill(pid, 15)
-            except OSError:
-                pass
-    f.unlink(missing_ok=True)
+    r = IP.terminar(pid, archivo_pid=f, raices=(registros.parent, Path(__file__).resolve().parents[2]),
+                    marcas=("operacion_e14",))
+    if not r["terminado"] and not r.get("ausente"):
+        anotar(registros, "vigia_no_terminado", pid=pid, motivo=r["motivo"])      # queda constancia; el archivo se conserva
+        return
+    IP.olvidar(f)
 
 
 # ================================================================================================ eventos de Windows
